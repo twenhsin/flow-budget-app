@@ -1,8 +1,8 @@
 import type { BudgetRecord } from '~/types'
-import { getUserCategories } from '~/constants/categories'
 
 export const useRecords = () => {
   const pendingRecords = useState<BudgetRecord[]>('pendingRecords', () => [])
+  const { categories } = useUserCategories()
 
   const addRecord = (record: BudgetRecord) => {
     pendingRecords.value.push(record)
@@ -41,7 +41,7 @@ export const useRecords = () => {
   const parseTextEntryAI = async (text: string): Promise<BudgetRecord> => {
     const truncated = text.slice(0, 200)
     try {
-      const userCategories = getUserCategories().map(c => c.name)
+      const userCategories = categories.value.map(c => c.name)
       const data = await $fetch<{ name: string; amount: number; category: string }>('/api/parse-entry', {
         method: 'POST',
         body: { text: truncated, userCategories },
