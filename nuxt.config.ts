@@ -8,11 +8,11 @@ export default defineNuxtConfig({
   supabase: {
     redirect: false,
     cookieOptions: {
-      maxAge: 60 * 60 * 24 * 30, // 30 天
+      maxAge: 60 * 60 * 24 * 30, // 30 天，依你決定的測試期長短調整
       sameSite: 'lax',
       secure: true,
     },
-  },
+  }
   app: {
     head: {
       title: 'Filo',
