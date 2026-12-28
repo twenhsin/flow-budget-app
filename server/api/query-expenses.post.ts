@@ -1,6 +1,7 @@
 import { getAvailableCategories, getFrequentItems, getGuestFrequentItems, getUserContext } from '../utils/promptBuilder'
 import { getTwCalendar } from '../utils/queryDates'
 import { dbRowSource, executeQuery, guestRowSource, type ExpenseRow, type RowSource } from '../utils/queryExecutor'
+import { runReasoning, type ReasoningResult } from '../utils/queryReasoner'
 import { routeQuery, routerToPlan, type RouterOutput } from '../utils/queryRouter'
 
 /**
@@ -45,9 +46,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 422, message: 'off_topic' })
   }
 
-  // 反問與推理的完整流程在後續步驟（D／C）實作；目前先以結構化查詢產出結果，畫面不會空白
-  // - needs_clarification：附上 clarification，資料先顯示本月總額
-  // - reasoning_analysis：先依 AI 判斷的時間與篩選條件列出相關明細
+  // 反問的完整流程在步驟 D 實作；目前先回傳本月總額並附 clarification，畫面不會空白
   const effectiveRoute: RouterOutput = route.action === 'needs_clarification'
     ? { ...route, time: 'this_month', filters: [], view: 'total', n: null, title: '本月消費' }
     : route.action === 'reasoning_analysis'
@@ -55,13 +54,31 @@ export default defineEventHandler(async (event) => {
       : route
 
   // Step 2 — server 換算日期並計算（計算交給程式）
-  const { plan, dateFromInclusive, dateToInclusive, compareFrom, compareTo, currentLabel, previousLabel } = routerToPlan(effectiveRoute, cal)
+  const { plan, range, dateFromInclusive, dateToInclusive, compareFrom, compareTo, currentLabel, previousLabel } = routerToPlan(effectiveRoute, cal)
 
   // 若使用者問句沒有明確比較意圖，analysis_compare 標題不加「vs 前一期」
   const hasCompareIntent = /比較|比上|vs|VS|對比|和.{0,10}相比|跟.{0,10}比/.test(question)
   const title = (plan.queryType === 'analysis_compare' && !hasCompareIntent) ? `${currentLabel}消費分析` : effectiveRoute.title
 
-  const r = await executeQuery(plan, getRows)
+  // 慢車道：AI 判斷哪幾筆符合，server 依 id 算金額；結果填入 list／total 版型既有欄位
+  let reasoning: ReasoningResult | null = null
+  let summaryText: string | null = null
+  if (route.action === 'reasoning_analysis') {
+    try {
+      reasoning = await runReasoning({ question, apiKey, range, filters: plan.queryItems, getRows })
+      plan.queryType = reasoning.mode === 'include' ? 'list' : 'total'
+      plan.queryItems = []
+      summaryText = reasoning.summaryText
+    }
+    catch (err) {
+      // 推理失敗不讓整個查詢失敗：退回列出期間明細
+      console.error('[query-expenses] 推理失敗，退回列出明細:', err)
+      summaryText = '推理分析暫時無法完成，先為您列出期間明細。'
+    }
+  }
+
+  const rowsForView: RowSource = reasoning ? async () => reasoning!.rows : getRows
+  const r = await executeQuery(plan, rowsForView)
 
   // Step 3 — 回傳結果
   console.log('[query-expenses] 回傳 response:', JSON.stringify({
@@ -107,9 +124,10 @@ export default defineEventHandler(async (event) => {
     compareTrendData: r.compareTrendData,
     // ── 新增欄位（query-action-library 第四節） ──
     action: route.action,
-    summary_text: null as string | null,
-    matched: [] as { id: string; reason: string }[],
-    excluded: [] as { id: string; reason: string }[],
+    summary_text: summaryText,
+    matched: reasoning?.mode === 'include' ? reasoning.picked : [],
+    excluded: reasoning?.mode === 'exclude' ? reasoning.picked : [],
     clarification: route.clarification,
+    reasoning_meta: reasoning ? { mode: reasoning.mode, ...reasoning.meta } : null,
   }
 })

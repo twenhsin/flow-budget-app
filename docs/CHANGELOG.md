@@ -2,6 +2,17 @@
 
 ## 2026-12-28
 
+### AI 核心重構｜步驟 C：慢車道推理模式（後端）
+- **新增 `server/utils/queryReasoner.ts`**：`reasoning_analysis` 時撈本期＋前一期精簡明細（`代號 | MM/DD | 品項 | 類別 | $金額`，上限 150 筆、前期最多 50），第二次呼叫 GPT-4o（`temperature: 0`、JSON mode）判斷 include／exclude 並回傳代號與理由
+- **金額全部由 server 計算**：include 依 id 加總；exclude 從整個本期總額扣除。結果填入既有 `list`／`total` 版型欄位，`query-result.vue` 不需修改即可顯示
+- **防護**：送給 AI 的是短代號（不含 uuid），只接受本期代號；AI 總結含數字即捨棄，金額句由 server 組出；回應結構不符視為失敗並降級為列出期間明細
+- `promptBuilder.ts` 新增 `buildReasoningPrompt()`；`queryExecutor.ts` 匯出 `matchesFilter`；`routerToPlan()` 另回傳完整 `range`
+- 回傳新增 `reasoning_meta`；`summary_text`、`matched`、`excluded` 開始有值
+- **測試**：新增 `scripts/eval/query-reasoning.test.mjs`（模擬 GPT，13 項：金額計算、代號防護、總結數字、篩選、降級三種壞回應、訪客、150 筆分配與截斷）與 `query-reasoning.eval.mjs`（真實 OpenAI，5 題）。`mockOpenAI` 改為記錄請求內容以驗證 prompt
+- **開發中修正的兩個問題**：①AI 回傳合法 JSON 但結構不對（例如只回字串）時，原本會被誤報為「沒有找到符合條件的消費」→ 加結構驗證；②使用者問題原放 system prompt、user 訊息為通用指令，被 `SYSTEM_GUARD` 判為 off_topic（真實 Eval 5/5 失敗）→ 問題改放 user 訊息
+- **驗證**：推理確定性 13/13；推理 Eval 5/5 連續三輪；路由 Eval 20/20；等價測試 32 項不一致 0；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤
+- 前端（`summary_text` 顯示、反問 Chips）未修改，留待步驟 D
+
 ### 帳號設定（Supabase 直接修改，無程式碼變更）
 - 測試帳號 `wenhsin520@gmail.com` 設為無限額度：`user_quota.is_unlimited = true`（於 SQL Editor 執行，已以 `returning` 確認）。與 `wenhsin600@gmail.com` 在資料表層級相同；600 另有 `composables/useQuota.ts` 的程式碼白名單
 - 收回方式：`update user_quota set is_unlimited = false where user_id = '<該帳號 id>'`
@@ -9,6 +20,8 @@
 ### 已知問題
 - **訪客試用時間在登入時被合併，新帳號可能一註冊就「已過期」**：`useQuota.ts` 的 `mergeQuotaOnLogin()` 會把同一瀏覽器 localStorage 的 `demo_first_used_at` 與 DB 的 `first_used_at` 取較早者。若使用者（例如面試官）先以訪客身分試用、超過 30 天後才註冊，一登入即被 `checkQuota()` 判定 `expired`，即使實際使用次數為 0。實例：`wenhsin520@gmail.com` 帳號建立於 2026-12-28，`first_used_at` 卻為 2026-04-06（來自該瀏覽器 4 月的訪客試用）。待決定修正方向（例如：訪客試用已過期時，登入後以註冊時間重新起算）
 - **🔴 額度只在前端檢查，可直接呼叫 API 繞過**：`checkQuota()`／`incrementQuota()` 只在 `pages/*.vue` 呼叫，`server/api/parse-entry`、`query-expenses`、`analyze-receipt`、`suggest-category` 皆未驗證額度，直接打 API 即可無限次使用並消耗 OpenAI 費用。開放更多測試者前需在 server 端補檢查（與 token 成本策略一併討論）
+- **推理模式的限制**：①僅以「前一期」作常規基準，若某固定支出前一期剛好沒出現（或基準期資料很少），容易被判為額外消費；可考慮加入 90 天出現頻率作為第二個基準 ②AI 的判定理由可能與事實不符（實測：前期有 Uber，理由仍寫「前期未出現」），金額不受影響，但理由應視為建議 ③主觀邊界項目（如「非固定支出」是否含 Uber）在多次執行間可能不同
+- **查詢日期區間以 UTC 日期為界（既有問題）**：`dbRowSource`／`guestRowSource` 以 `YYYY-MM-DD` 比較 `created_at`，等同 UTC 午夜為界；台灣時間 00:00–08:00 的紀錄會被算進前一天（例如台灣 12/01 07:30 的消費落在「上個月」）。`pages/records.vue` 月份查詢也是相同做法，需全站一起修正，否則各頁會不一致
 - **橫幅文案與實際規則不一致**：`components/QuotaBanner.vue` 寫「每日使用AI次數共計10次」，但 `useQuota.ts` 實際為「自首次使用起 30 天內共 10 次」（`QUOTA_MAX = 10`、`QUOTA_DAYS = 30`），不會每日重置
 
 ### AI 核心重構｜步驟 B：意圖路由 Prompt 改寫

@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+/**
+ * 慢車道推理 Eval（會呼叫 OpenAI：每題 2 次 gpt-4o 請求，路由＋推理）
+ * 以測試帳本（scripts/eval/fixtures.mjs）跑完整 query-expenses handler，驗證：
+ * - 路由判為 reasoning_analysis、include／exclude 判斷正確
+ * - 明顯的一次性支出被挑出、固定支出不被誤判
+ * - total 與 summary_text 裡的每個金額都能由 server 依 id 重算得到（AI 不心算）
+ *
+ * 用法：TZ=UTC node --import ./scripts/eval/harness/register.mjs scripts/eval/query-reasoning.eval.mjs [--verbose]
+ * 金鑰：從專案根目錄 .env 讀入 OPENAI_API_KEY，僅載入 process，不會輸出任何內容。
+ */
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { mockClient } from './harness/mock-db.mjs'
+import { customCategories, expenses, USER_ID } from './fixtures.mjs'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const VERBOSE = process.argv.includes('--verbose')
+
+const envFile = path.join(ROOT, '.env')
+if (!process.env.OPENAI_API_KEY && existsSync(envFile)) process.loadEnvFile(envFile)
+if (!process.env.OPENAI_API_KEY) {
+  console.error('找不到 OPENAI_API_KEY（請確認 .env）')
+  process.exit(2)
+}
+
+Date.now = () => Date.parse('2026-12-26T04:30:00Z')
+const handler = (await import(pathToFileURL(path.join(ROOT, 'server/api/query-expenses.post.ts')).href)).default
+
+const mine = expenses.filter(e => e.user_id === USER_ID)
+const byId = Object.fromEntries(mine.map(e => [e.id, e]))
+const inRange = (from, to) => mine.filter(e => e.created_at >= from && e.created_at < to).map(e => e.id)
+const DEC = inRange('2026-12-01', '2026-12-27')
+const NOV = inRange('2026-11-01', '2026-12-01')
+const sumIds = ids => ids.reduce((s, id) => s + byId[id].amount, 0)
+
+// 固定／日常支出：任何「額外」「不必要」「非固定」判斷都不應挑到
+const REGULAR_DEC = ['e15', 'e12', 'e01', 'e13', 'e03', 'e02'] // 房租、電信費、池上便當×2、捷運、星巴克拿鐵
+const REGULAR_NOV = ['e25', 'e23', 'e19', 'e16'] // 房租、電信費、池上便當、捷運
+
+const CASES = [
+  { q: '這個月哪一筆是額外消費？', mode: 'include', period: DEC, mustPick: ['e09'], mustNotPick: REGULAR_DEC },
+  { q: '撇除本月額外消費，這月花多少', mode: 'exclude', period: DEC, mustPick: ['e09'], mustNotPick: REGULAR_DEC },
+  { q: '上個月有什麼不必要的開銷？', mode: 'include', period: NOV, mustNotPick: REGULAR_NOV },
+  { q: '這個月扣掉非固定支出後花了多少', mode: 'exclude', period: DEC, mustNotPick: ['e15', 'e12'] },
+  { q: '本月餐飲有沒有異常的花費', mode: 'include', period: DEC, onlyCategory: '餐飲' },
+]
+
+// 同時執行多題，於整個執行期間關閉 server log（逐題切換 console.log 會互相覆蓋）
+const out = s => process.stdout.write(s + '\n')
+console.log = () => {}
+console.error = () => {}
+
+async function ask(question) {
+  {
+    return await handler({
+      body: { question, userCategories: customCategories },
+      client: mockClient({ expenses: structuredClone(expenses), categories: customCategories.map(name => ({ user_id: USER_ID, name })) }, { id: USER_ID }),
+      user: { id: USER_ID },
+    })
+  }
+}
+
+function check(c, r) {
+  const errs = []
+  if (r.action !== 'reasoning_analysis') return [`action=${r.action}（預期 reasoning_analysis）`]
+  if (!r.reasoning_meta) return ['推理未完成（走了降級流程）']
+  if (r.reasoning_meta.mode !== c.mode) errs.push(`mode=${r.reasoning_meta.mode}（預期 ${c.mode}）`)
+  const picked = (c.mode === 'include' ? r.matched : r.excluded).map(p => p.id)
+  for (const id of picked) if (!c.period.includes(id)) errs.push(`挑到期間外的紀錄 ${id}（${byId[id]?.name}）`)
+  for (const id of c.mustPick ?? []) if (!picked.includes(id)) errs.push(`應挑出 ${byId[id].name}（${id}）`)
+  for (const id of c.mustNotPick ?? []) if (picked.includes(id)) errs.push(`不應挑出固定／日常支出 ${byId[id].name}（${id}）`)
+  if (c.onlyCategory) for (const id of picked) if (byId[id].category !== c.onlyCategory) errs.push(`挑到非${c.onlyCategory}：${byId[id].name}`)
+
+  // 金額全部由 server 計算：依 id 重算
+  const expectTotal = c.mode === 'include' ? sumIds(picked) : sumIds(c.period.filter(id => !c.onlyCategory || byId[id].category === c.onlyCategory)) - sumIds(picked)
+  if (r.total !== expectTotal) errs.push(`total=${r.total}，依 id 重算應為 ${expectTotal}`)
+  if (r.items.reduce((s, i) => s + i.amount, 0) !== r.total) errs.push('明細加總與 total 不一致')
+  const allowed = new Set([r.total, sumIds(picked), ...picked.map(id => byId[id].amount)].map(n => `$${n.toLocaleString('en-US')}`))
+  for (const amt of r.summary_text?.match(/\$[\d,]+/g) ?? []) if (!allowed.has(amt)) errs.push(`summary_text 出現無法由 id 重算的金額 ${amt}`)
+  return errs
+}
+
+const results = await Promise.all(CASES.map(async c => {
+  try { const r = await ask(c.q); return { c, r, errs: check(c, r) } }
+  catch (e) { return { c, errs: [`例外：${e.message}`] } }
+}))
+
+let pass = 0
+for (const { c, r, errs } of results) {
+  if (!errs.length) pass++
+  out(`${errs.length ? '❌' : '✅'} ${c.q}`)
+  for (const e of errs) out(`     ${e}`)
+  if ((VERBOSE || errs.length) && r) {
+    const picked = [...(r.matched ?? []), ...(r.excluded ?? [])].map(p => `${byId[p.id]?.name}「${p.reason}」`).join('、') || '（無）'
+    out(`     → mode=${r.reasoning_meta?.mode} 挑出：${picked}\n       total=${r.total}｜${r.summary_text}`)
+  }
+}
+out(`\n通過 ${pass}/${CASES.length}`)
+process.exitCode = pass === CASES.length ? 0 : 1

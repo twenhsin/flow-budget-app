@@ -161,6 +161,7 @@ export function routerToPlan(r: RouterOutput, cal: TwCalendar) {
 
   return {
     plan,
+    range, // 完整本期／前一期區間（推理模式一律需要前一期作常規基準）
     dateFromInclusive: range.dateFrom,
     dateToInclusive: range.dateTo,
     compareFrom: needsCompare ? range.compareFrom : undefined,

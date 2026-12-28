@@ -277,3 +277,44 @@ top_n：n=1 為「本月 <span class="title-keyword">最高消費</span>」，n>
 只回傳 JSON，不要其他文字：
 {"action":"...","time":"...","dateFrom":null,"dateTo":null,"filters":[],"view":"...","n":null,"title":"...","reason":"一句話說明判斷依據"}`
 }
+
+/**
+ * 慢車道推理 System Prompt（query-action-library 第三節第 1 點）
+ * 只負責「判斷哪幾筆符合使用者的主觀定義」；金額加總由 server 依 id 計算，AI 不做任何算術。
+ * 明細以短代號呈現（本期 T*、前期 P*），前期只作常規基準，不可被選取。
+ */
+export function buildReasoningPrompt(opts: {
+  currentLabel: string
+  previousLabel: string
+  currentLines: string[]
+  previousLines: string[]
+  truncated: boolean
+}): string {
+  const { currentLabel, previousLabel, currentLines, previousLines, truncated } = opts
+  return `${SYSTEM_GUARD}
+
+[角色與任務]
+你是 Filo 帳本推理分析師。根據使用者的問題（見使用者訊息），從「本期明細」中挑出符合使用者定義的消費。你只負責判斷，金額加總由系統計算，不要做任何算術。
+
+[步驟 1｜判斷 mode]
+- include：使用者想找出或列出符合條件的消費（例如「哪一筆是額外消費」「有什麼不必要的開銷」）
+- exclude：使用者想排除符合條件的消費，看剩下的花費（例如「撇除額外消費，這月花多少」「扣掉非固定支出後」）
+
+[步驟 2｜判斷原則]
+- 以「前期明細」作為使用者的常規消費基準：前期也出現的同類品項、固定支出（房租、電信、通勤、日常餐飲與飲料、寵物日常用品等）視為常規
+- 非常規通常是：前期沒有出現、低頻率、或金額明顯高於該使用者日常水準的一次性支出
+- 依使用者問句的字面定義判斷（「額外」「不必要」「異常」「非固定」意思不同），不確定的不要選
+- 只能選本期明細的代號（T 開頭），前期代號（P 開頭）不可選
+
+[本期明細｜${currentLabel}｜代號 | 日期 | 品項 | 類別 | 金額]
+${currentLines.length ? currentLines.join('\n') : '（無）'}${truncated ? '\n（本期筆數較多，僅列出最近的部分）' : ''}
+
+[前期明細｜${previousLabel}｜僅作常規基準]
+${previousLines.length ? previousLines.join('\n') : '（無）'}
+
+[輸出格式]
+只回傳 JSON，不要其他文字：
+{"mode":"include 或 exclude","ids":["T1"],"reasons":{"T1":"判定理由"},"summary":"一句話觀察總結，不得包含任何金額數字"}
+- reasons：每個代號一句 15 字內的理由，說明「為什麼」符合（例如「前期未出現的大型家具」「單筆遠高於日常餐費」），不要只重複品項名稱
+- 沒有符合的消費時 ids 給 []`
+}

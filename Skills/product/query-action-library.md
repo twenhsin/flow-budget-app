@@ -36,6 +36,15 @@
   - AI 比對兩期消費結構，辨識出非日常、低頻率或顯著高於常規的項目（例如：每月都有便當與捷運，本月多了一筆「沙發 \$25,000」或「貓咪看診 \$3,500」）。
   - **若是「列出額外消費」**：AI 回傳被判定為額外消費的 `matched_ids` 與簡短判斷理由，後端依 `matched_ids` 加總金額並渲染清單。
   - **若是「撇除額外消費算總額」**：AI 回傳被排除的 `excluded_ids` 與說明，**後端用「本月總支出 扣除 excluded_ids 金額」精準算出剩餘總額**（絕不讓 LLM 自己做心算），並附上「已為您排除：沙發（\$25,000）」的透明提示，落實「AI 觀察與建議，人來決定」。
+- **實作規則（`server/utils/queryReasoner.ts`）**：
+  - **期間**：本期與前一期由 `resolveTimeRange()` 決定（與快車道相同）；路由若帶篩選條件（如「餐飲有沒有異常」），兩期明細都先套用篩選。
+  - **精簡明細**：每行 `代號 | MM/DD | 品項 | 類別 | $金額`（日期為台灣時區），總上限 150 筆；前期最多 50 筆，任一方用不完的額度讓給另一方。本期超過上限時只送最近的部分，總結標示「僅分析最近 N 筆，共 M 筆」。
+  - **短代號**：本期 `T1…`、前期 `P1…`，不送真實 uuid。server 只接受本期代號，`P*`、不存在或重複的代號一律剔除，防止 AI 編造或選到基準期資料。
+  - **mode**：由推理 AI 判斷 `include`（列出符合項目）或 `exclude`（排除後算剩餘）。回應結構不符（缺 `mode`、`ids` 非陣列等）視為失敗。
+  - **金額全部由 server 計算**：include → 依代號加總；exclude → **整個本期**總額扣除（含未送給 AI 的筆數）。結果填入既有版型：include 用 `list`、exclude 用 `total`，`matched`／`excluded` 帶 `{ id, reason }`。
+  - **summary_text**：AI 只提供質性觀察句，**含任何數字就整句捨棄**；金額句（「找到 N 筆，共 \$X」「已為您排除：…，其餘消費共 \$Y」）由 server 組出。
+  - **降級**：推理失敗或回應結構不符時不報錯，改列出期間明細，`summary_text` 提示「推理分析暫時無法完成」，`reasoning_meta` 為 `null`。
+  - **使用者問題放 user 訊息**：放在 system 會讓 `SYSTEM_GUARD` 把通用指令誤判為 off_topic（實測 5/5 失敗後修正）。
 
 ### 2. 時間與日期解析鐵律
 - AI **只輸出時間代號**，不輸出日期：`today`／`yesterday`／`this_week`／`last_week`／`this_month`／`last_month`／`this_year`／`last_7_days`／`last_30_days`／`last_3_months`。未提時間 → `this_month`；問逐月 → `this_year`。
@@ -58,8 +67,9 @@
 | `summary_text` | AI 一句話觀察總結（推理模式使用，其餘為 `null`） |
 | `matched` / `excluded` | 推理模式命中／排除的紀錄 `{ id, reason }[]`，金額由後端依 id 加總 |
 | `clarification` | 反問時的 `{ question, options: [{ label, refined_query }] }`，其餘為 `null` |
+| `reasoning_meta` | 推理模式的 `{ mode, analyzed, totalInPeriod, truncated }`，其餘或降級時為 `null` |
 
-> 過渡行為（步驟 C／D 完成前）：`needs_clarification` 先回傳本月總額並附 `clarification`；`reasoning_analysis` 先依 AI 判斷的時間與篩選條件列出明細。畫面不會空白。
+> 過渡行為（步驟 D 完成前）：`needs_clarification` 先回傳本月總額並附 `clarification`，畫面不會空白。`summary_text` 已由後端回傳，前端顯示待步驟 D 一併處理。
 
 以下為原規劃的理想結構，作為新增欄位語意的參考：
 
@@ -100,3 +110,4 @@
 ## 修訂紀錄（Revision Log）
 - **2026-12-26**：建立初版 `Skills/product/query-action-library.md`，廢除 12 類死板例句表，改為四大核心 Action 路由、快慢車道雙軌推理（支援「額外消費」排除與辨識）及低信心澄清反問架構。
 - **2026-12-28**：依 Kelly 決策更新兩項：①回傳格式改為「新增不取代」，`queryType` 定位為呈現版型（第一節第 4 點、第四節）；②拉高反問門檻，單一關鍵字（如「咖啡」）直接查本月，僅指代不明或主觀詞無從推斷才反問（第一節第 3 點、第二節）。同步記錄步驟 B 實作：時間代號由 `resolveTimeRange()` 換算、跨期比較屬 `structured_query`、`matchedItems` 以 90 天 Top 50 驗證（第三節第 2、3 點）。路由 Eval 20 題連續三輪全數通過。
+- **2026-12-28**：步驟 C 慢車道推理落地，第三節第 1 點補「實作規則」（短代號、150 筆分配、金額與總結數字來源、結構驗證、降級、問題放 user 訊息）；第四節新增 `reasoning_meta` 欄位。推理 Eval 5 題連續三輪全數通過。

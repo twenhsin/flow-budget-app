@@ -38,10 +38,11 @@ export function mockClient(tables, user) {
   }
 }
 
-/** 模擬 OpenAI chat completions：依序回傳指定的 JSON 內容 */
+/** 模擬 OpenAI chat completions：依序回傳指定的 JSON 內容；請求內容記錄於 mockOpenAI.requests */
 export function mockOpenAI(contents) {
   const queue = [...contents]
-  globalThis.fetch = async () => ({
+  mockOpenAI.requests = []
+  globalThis.fetch = async (_url, init) => (mockOpenAI.requests.push(JSON.parse(init?.body ?? '{}')), {
     ok: true,
     status: 200,
     text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(queue.shift()) } }] }),

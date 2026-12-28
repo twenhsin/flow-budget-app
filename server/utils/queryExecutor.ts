@@ -93,7 +93,7 @@ const keywordsOf = (q: QueryFilter) =>
   Array.isArray(q.expandedKeywords) && q.expandedKeywords.length > 0 ? q.expandedKeywords : [q.value]
 
 /** category 精準比對；其餘以品項名稱包含任一關鍵字（不分大小寫）比對 */
-const matchesFilter = (r: ExpenseRow, q: QueryFilter) => {
+export const matchesFilter = (r: ExpenseRow, q: QueryFilter) => {
   if (q.type === 'category') return r.category === q.value
   const name = r.name.toLowerCase()
   return keywordsOf(q).some(kw => name.includes(kw.toLowerCase()))
