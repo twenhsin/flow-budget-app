@@ -33,6 +33,15 @@
   --radius-md: 16px;
   --radius-pill: 100px;
 
+  /* Typography（對應 tokens.json semantic.typography） */
+  --size-chart-label: 10px;
+  --size-label: 12px;
+  --size-body: 14px;
+  --size-input: 16px;
+  --size-title: 16px;
+  --size-amount-hero: 28px;
+  --size-display: 42px;
+
   /* Shadows */
   --shadow-xs: 0 1px 4px rgba(0, 0, 0, 0.06);
   --shadow-sm: 0 2px 12px rgba(196, 98, 45, 0.06);

@@ -59,7 +59,7 @@ onMounted(() => {
 }
 
 .complete-sub {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 

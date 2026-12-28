@@ -1,8 +1,10 @@
 import type { BudgetRecord } from '~/types'
+import { getGuestExpenses } from '~/composables/useGuestExpenses'
 
 export const useRecords = () => {
   const pendingRecords = useState<BudgetRecord[]>('pendingRecords', () => [])
   const { categories } = useUserCategories()
+  const user = useSupabaseUser()
 
   const addRecord = (record: BudgetRecord) => {
     pendingRecords.value.push(record)
@@ -42,11 +44,18 @@ export const useRecords = () => {
     const truncated = text.slice(0, 200)
     try {
       const userCategories = categories.value.map(c => c.name)
+      // 訪客：帶 localStorage 近期 20 筆給 AI 當分類慣例參考（登入者由 server 從 DB 撈）
+      const recentRecords = user.value
+        ? []
+        : getGuestExpenses()
+            .sort((a, b) => b.created_at.localeCompare(a.created_at))
+            .slice(0, 20)
+            .map(r => ({ name: r.name, category: r.category }))
       const data = await $fetch<{ name: string; amount: number; category: string }>('/api/parse-entry', {
         method: 'POST',
-        body: { text: truncated, userCategories },
+        body: { text: truncated, userCategories, recentRecords },
       })
-      return { name: data.name, amount: data.amount, category: data.category }
+      return { name: data.name, amount: data.amount, category: data.category, aiCategory: data.category }
     }
     catch (e: unknown) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

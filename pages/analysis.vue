@@ -1,9 +1,5 @@
 <template>
   <div class="analysis-screen">
-    <div class="orb orb-1" aria-hidden="true" />
-    <div class="orb orb-2" aria-hidden="true" />
-    <div class="orb orb-3" aria-hidden="true" />
-
     <!-- Fixed header -->
     <div class="analysis-header">
       <div class="dim-tabs">
@@ -408,101 +404,7 @@ onMounted(async () => {
   flex-direction: column;
   height: 100dvh;
   overflow: hidden;
-  background-color: #fffaf0;
-  background-image:
-    radial-gradient(at 10% 20%, rgba(255,245,220,0.8) 0px, transparent 50%),
-    radial-gradient(at 90% 10%, rgba(255,230,180,0.7) 0px, transparent 50%),
-    radial-gradient(at 50% 50%, rgba(255,190,140,0.6) 0px, transparent 60%),
-    radial-gradient(at 20% 80%, rgba(255,210,190,0.5) 0px, transparent 50%),
-    radial-gradient(at 80% 90%, rgba(255,160,140,0.4) 0px, transparent 50%),
-    linear-gradient(135deg, #fffcf5 0%, #ffe4cc 40%, #ffd1b3 70%, #ffc0a0 100%);
   position: relative;
-}
-
-@property --ac1 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: rgba(255, 230, 160, 0.6);
-}
-@property --ac2 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: rgba(255, 140, 90, 0.48);
-}
-@property --ac3 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: rgba(255, 190, 130, 0.48);
-}
-
-.orb {
-  position: absolute;
-  border-radius: 50%;
-  pointer-events: none;
-  will-change: transform;
-  z-index: 0;
-}
-
-.orb-1 {
-  width: 360px; height: 360px;
-  background: radial-gradient(circle, var(--ac1) 0%, transparent 70%);
-  top: -120px; left: -80px;
-  animation: aOrbFloat1 16s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
-             aOrbColor1 11s ease-in-out infinite;
-}
-.orb-2 {
-  width: 300px; height: 300px;
-  background: radial-gradient(circle, var(--ac2) 0%, transparent 70%);
-  top: 30%; right: -60px;
-  animation: aOrbFloat2 20s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite,
-             aOrbColor2 15s ease-in-out infinite;
-}
-.orb-3 {
-  width: 340px; height: 340px;
-  background: radial-gradient(circle, var(--ac3) 0%, transparent 70%);
-  bottom: -80px; left: -40px;
-  animation: aOrbFloat3 18s cubic-bezier(0.55, 0.085, 0.68, 0.53) infinite,
-             aOrbColor3 13s ease-in-out infinite;
-}
-
-@keyframes aOrbFloat1 {
-  0%   { transform: translate(0,0)         scale(1);    }
-  20%  { transform: translate(70px,180px)  scale(1.3);  }
-  50%  { transform: translate(120px,460px) scale(1.4);  }
-  80%  { transform: translate(-10px,380px) scale(1.1);  }
-  100% { transform: translate(0,0)         scale(1);    }
-}
-@keyframes aOrbFloat2 {
-  0%   { transform: translate(0,0)           scale(1);    }
-  25%  { transform: translate(-80px,-160px)  scale(0.75); }
-  55%  { transform: translate(-60px,300px)   scale(1.35); }
-  80%  { transform: translate(-100px,120px)  scale(0.9);  }
-  100% { transform: translate(0,0)           scale(1);    }
-}
-@keyframes aOrbFloat3 {
-  0%   { transform: translate(0,0)           scale(1);    }
-  30%  { transform: translate(120px,-240px)  scale(1.25); }
-  60%  { transform: translate(160px,-500px)  scale(1.38); }
-  85%  { transform: translate(50px,-160px)   scale(1.1);  }
-  100% { transform: translate(0,0)           scale(1);    }
-}
-@keyframes aOrbColor1 {
-  0%   { --ac1: rgba(255,230,160,0.6);  }
-  40%  { --ac1: rgba(255,150,100,0.5);  }
-  70%  { --ac1: rgba(255,110,80,0.4);   }
-  100% { --ac1: rgba(255,230,160,0.6);  }
-}
-@keyframes aOrbColor2 {
-  0%   { --ac2: rgba(255,140,90,0.48);  }
-  40%  { --ac2: rgba(255,220,140,0.52); }
-  70%  { --ac2: rgba(255,100,75,0.42);  }
-  100% { --ac2: rgba(255,140,90,0.48);  }
-}
-@keyframes aOrbColor3 {
-  0%   { --ac3: rgba(255,190,130,0.48); }
-  40%  { --ac3: rgba(255,120,85,0.44);  }
-  70%  { --ac3: rgba(255,240,170,0.56); }
-  100% { --ac3: rgba(255,190,130,0.48); }
 }
 
 /* ── Header ── */
@@ -524,7 +426,7 @@ onMounted(async () => {
   text-align: center;
   padding: 8px 20px;
   border-radius: var(--radius-pill);
-  font-size: 14px;
+  font-size: var(--size-body);
   border: none;
   cursor: pointer;
   transition: all 0.2s;
@@ -571,7 +473,7 @@ onMounted(async () => {
 }
 
 .period-label {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 500;
   color: var(--text);
   letter-spacing: 0.04em;
@@ -590,7 +492,7 @@ onMounted(async () => {
 
 .empty-msg {
   text-align: center;
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
   padding: 48px 0;
 }
@@ -616,7 +518,7 @@ onMounted(async () => {
 .card-empty {
   padding: 24px 16px;
   text-align: center;
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
 }
 
@@ -628,7 +530,7 @@ onMounted(async () => {
 }
 
 .total-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
@@ -642,7 +544,7 @@ onMounted(async () => {
 
 /* Section title */
 .section-title {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   margin-bottom: 12px;
 }
@@ -668,19 +570,19 @@ onMounted(async () => {
 
 
 .cat-name {
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text);
 }
 
 .cat-pct {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
 .cat-amount {
-  font-size: 12px;
+  font-size: var(--size-label);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;

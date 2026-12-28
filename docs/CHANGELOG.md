@@ -1,5 +1,45 @@
 # Filo 開發進度紀錄
 
+## 2026-12-26
+
+### AI 核心重構｜第一階段：共用上下文組裝器＋類別修正記憶閉環
+- **資料庫**：`expenses` 新增 `ai_category`、`is_user_corrected`、`corrected_at` 與兩個索引（Kelly 已於 Supabase SQL Editor 執行；留存為 `supabase/migrations/003_expense_correction_memory.sql`，內含 rollback）
+- **新增 `server/utils/promptBuilder.ts`**：`getUserContext`／`getAvailableCategories`（預設＋DB 自訂類別）／`getCorrectionExamples`（Top 30 修正、同品項取最新、濾除已刪類別、不足 10 筆以近期歷史補位）／`findExactCorrection`／`getFrequentItems`（90 天 Top 50，供第二階段查帳使用）／`buildParsePrompt`
+- **`server/api/parse-entry.post.ts` 接入 promptBuilder**：角色與規則移至 system prompt；**Exact Match 優先**（品項與修正紀錄完全相同時直接套用修正類別）；AI 回傳不存在的類別改填「其他」；回傳 JSON 格式不變
+- **修正記憶寫入**：`pages/record.vue` 存檔前改掉 AI 建議類別即標記修正；`pages/records.vue` 存檔後改類別即標記修正、直接新增時寫入 `ai_category`
+- **前端**：`types/index.ts` 的 `BudgetRecord` 新增選填 `aiCategory`；`composables/useRecords.ts` 回傳時附 `aiCategory`，訪客另帶 localStorage 近期 20 筆
+- **驗證**：`npm run build` 通過；`nuxi typecheck` 本次修改的檔案 0 錯誤（專案既有 16 個錯誤位於 `useQuota.ts`、`useVoiceInput.ts`，未處理）；以 mock DB 測試 promptBuilder 12 項斷言全數通過（含「貓咪看診」修正為寵物後 Exact Match 命中、他人資料隔離、訪客降級）
+
+### 已知限制
+- 訪客暫無修正記憶（僅補位參考）；`camera.vue` 拍照辨識路徑未帶 `aiCategory`，不記錄修正
+- 舊資料 `is_user_corrected` 皆為 `false`，上線初期以近期歷史補位，需實際修正一次後記憶才生效
+- **待 Kelly 實機驗收**：登入狀態下輸入「貓咪看診 800」→ 確認頁改為「寵物」存檔 → 再次輸入「貓咪看診」應直接帶出「寵物」
+
+## 2026-12-25
+
+### 專案結構
+- 依新版 `CLAUDE.md` 第 2 節建立 `Skills/dev/`、`Skills/product/`；`DECISIONS.md` 移至 `docs/`；舊版盤點檔 `tokens-draft.json` 封存至 `docs/archive/`
+- 新增 `Skills/dev/design-system.md`（自舊版 `CLAUDE.md` 抽離視覺規範）
+
+### 工具
+- 改造 `Skills/dev/scan-hardcoded-values.js`：移除沿用自舊專案的深色系對照表，改為動態讀取 `tokens.json` 比對；掃描範圍改為 `components/`、`pages/`（含子資料夾）；內建 `design-system.md` 第四節白名單（W1–W4）；新增 SVG 無單位 `font-size` 偵測；改寫為 ESM（`package.json` 為 `"type": "module"`，舊版 CommonJS 無法執行）；新增 `--verbose` 參數，有違規時 exit code 為 1
+
+### 視覺清理
+- 新增字級 CSS 變數（`assets/css/main.css`：`--size-chart-label`／`--size-label`／`--size-body`／`--size-input`／`--size-title`／`--size-amount-hero`／`--size-display`）
+- 120 筆寫死字級改為引用變數（12px → `--size-label`、14px → `--size-body`、16px 依用途 → `--size-input`（輸入框 7 筆）／`--size-title`（12 筆）），實際像素不變
+- 移除 `pages/records.vue`、`pages/analysis.vue`、`pages/account.vue` 各自重複的暖橙漸層背景、不透明底色 `#fffaf0` 與光球 DOM/CSS（`@property`、`@keyframes`），改為透出 `layouts/default.vue` 共用背景
+- 掃描違規：264 → 116 筆（Hex 49→34、RGBA 70→57、字級 145→25）；頁面自帶光球 39→3（剩 `pages/auth.vue`）
+
+### 規格修正
+- 查詢結果頁字級規格（`CLAUDE.md` 4.5、`design-system.md` 第三節）由「全頁字級統一 12px」更正為「明細列表與說明文字統一 12px（大金額標題與 SVG 圖表軸線字級維持現有視覺層級）」
+
+### 修復
+- `nuxt.config.ts` 第 15 行 `supabase: {...}` 結尾補上缺漏的逗號。此錯誤自 2026-06-26 commit `3c51b25`（三十天未用自動登出）起導致建置 ParseError，修復後 `npm run build` 通過（Total 4.12 MB / 963 kB gzip）
+
+### 已知問題
+- `nuxt.config.ts` 的 `app.head.script` 在正式環境載入 Figma `html-to-design/capture.js`，疑為開發期殘留，上線前應移除（待確認）
+- 待 Kelly 目視驗收：三頁移除背景後與 layout 共用背景的視覺是否一致
+
 ## 2026-06-27
 
 ### 修復

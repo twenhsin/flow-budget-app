@@ -84,7 +84,7 @@
         <template v-for="fi in (result.fullItems ?? [])" :key="fi.keyword">
           <div v-if="fi.keywordTotal > 0" class="af-block">
             <div class="ratio-block-header">
-              <span class="ratio-block-label" style="font-size:16px;font-weight:400">{{ fi.keyword }}佔比</span>
+              <span class="ratio-block-label" style="font-size:var(--size-title);font-weight:400">{{ fi.keyword }}佔比</span>
             </div>
             <div class="ratio-bar-wrap">
               <div class="ratio-bar-base"></div>
@@ -1017,7 +1017,7 @@ const monthlyBars = computed(() => {
 
 <style scoped>
 .quota-remaining-hint {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--accent);
   text-align: center;
   padding: 4px 0;
@@ -1046,7 +1046,7 @@ const monthlyBars = computed(() => {
   position: relative;
   z-index: 1;
   padding: 52px 24px 0;
-  font-size: 16px;
+  font-size: var(--size-title);
   color: var(--text-soft);
   letter-spacing: 0.05em;
 }
@@ -1098,7 +1098,7 @@ const monthlyBars = computed(() => {
 }
 
 .qr-sub {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   letter-spacing: 0.04em;
 }
@@ -1123,7 +1123,7 @@ const monthlyBars = computed(() => {
 }
 
 .qr-total-label {
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
 }
 
@@ -1188,7 +1188,7 @@ const monthlyBars = computed(() => {
 }
 
 .item-name {
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -1196,12 +1196,12 @@ const monthlyBars = computed(() => {
 }
 
 .item-cat {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
 .item-amount {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -1212,14 +1212,14 @@ const monthlyBars = computed(() => {
 .item-empty {
   padding: 24px;
   text-align: center;
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
 }
 
 /* Top N summary */
 .topn-summary-line {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   line-height: 1.6;
 }
@@ -1242,7 +1242,7 @@ const monthlyBars = computed(() => {
 }
 
 .topn-section-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
@@ -1272,13 +1272,13 @@ const monthlyBars = computed(() => {
 }
 
 .topn-item-date {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   flex-shrink: 0;
 }
 
 .item-date {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
@@ -1297,7 +1297,7 @@ const monthlyBars = computed(() => {
 
 .topn-cat-amount {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--size-label);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -1318,7 +1318,7 @@ const monthlyBars = computed(() => {
 }
 
 .rank-name {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -1326,7 +1326,7 @@ const monthlyBars = computed(() => {
 }
 
 .rank-pct {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -1334,7 +1334,7 @@ const monthlyBars = computed(() => {
 }
 
 .rank-amount {
-  font-size: 12px;
+  font-size: var(--size-label);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -1355,7 +1355,7 @@ const monthlyBars = computed(() => {
 }
 
 .group-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
@@ -1393,7 +1393,7 @@ const monthlyBars = computed(() => {
 }
 
 .ratio-no-data {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   padding: 4px 0;
 }
@@ -1414,12 +1414,12 @@ const monthlyBars = computed(() => {
 }
 
 .ratio-block-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
 .ratio-block-pct {
-  font-size: 16px;
+  font-size: var(--size-title);
   font-weight: 600;
   color: var(--accent);
 }
@@ -1484,7 +1484,7 @@ const monthlyBars = computed(() => {
 }
 
 .ratio-stat {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1509,7 +1509,7 @@ const monthlyBars = computed(() => {
 }
 
 .compare-sum-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
@@ -1527,13 +1527,13 @@ const monthlyBars = computed(() => {
 }
 
 .compare-sum-vs {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   flex-shrink: 0;
 }
 
 .compare-sum-diff {
-  font-size: 12px;
+  font-size: var(--size-label);
   font-weight: 600;
   flex-shrink: 0;
   white-space: nowrap;
@@ -1564,12 +1564,12 @@ const monthlyBars = computed(() => {
 }
 
 .analysis-week-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
 .analysis-week-total {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -1585,7 +1585,7 @@ const monthlyBars = computed(() => {
 }
 
 .cat-change-header-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   text-align: right;
 }
@@ -1599,7 +1599,7 @@ const monthlyBars = computed(() => {
 }
 
 .cat-change-name {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -1607,7 +1607,7 @@ const monthlyBars = computed(() => {
 }
 
 .cat-change-prev {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -1615,14 +1615,14 @@ const monthlyBars = computed(() => {
 }
 
 .cat-change-indicator {
-  font-size: 12px;
+  font-size: var(--size-label);
   font-weight: 700;
   text-align: center;
   flex-shrink: 0;
 }
 
 .cat-change-curr {
-  font-size: 12px;
+  font-size: var(--size-label);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -1639,7 +1639,7 @@ const monthlyBars = computed(() => {
 }
 
 .peak-badge {
-  font-size: 12px;
+  font-size: var(--size-label);
   font-weight: 700;
   padding: 2px 8px;
   border-radius: var(--radius-lg);
@@ -1658,12 +1658,12 @@ const monthlyBars = computed(() => {
 
 .peak-date {
   flex: 1;
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text);
 }
 
 .peak-amount {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -1696,13 +1696,13 @@ const monthlyBars = computed(() => {
 }
 
 .peak-sum-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   flex-shrink: 0;
 }
 
 .peak-sum-value {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -1733,7 +1733,7 @@ const monthlyBars = computed(() => {
 }
 
 .af-label {
-  font-size: 16px;
+  font-size: var(--size-title);
   font-weight: 400;
   color: var(--text-soft);
   margin-bottom: 2px;
@@ -1778,7 +1778,7 @@ const monthlyBars = computed(() => {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
@@ -1794,7 +1794,7 @@ const monthlyBars = computed(() => {
   align-items: center;
   gap: 6px;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--size-label);
 }
 
 .af-compare-text-kw {
@@ -1810,7 +1810,7 @@ const monthlyBars = computed(() => {
 
 .af-compare-text-diff {
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--size-label);
   flex-shrink: 0;
 }
 
@@ -1869,7 +1869,7 @@ const monthlyBars = computed(() => {
   border: none;
   background: transparent;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 16px;
+  font-size: var(--size-input);
   font-weight: 300;
   color: var(--text);
   outline: none;
@@ -1954,7 +1954,7 @@ const monthlyBars = computed(() => {
 .qr-error {
   margin-top: 8px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-error);
 }
 </style>

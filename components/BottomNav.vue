@@ -104,7 +104,7 @@ const hasNotification = useState('hasNotification', () => false)
 }
 
 .nav-label {
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
   letter-spacing: 0.04em;
 }

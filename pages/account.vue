@@ -1,9 +1,5 @@
 <template>
   <div class="account-screen">
-    <div class="orb orb-1" aria-hidden="true" />
-    <div class="orb orb-2" aria-hidden="true" />
-    <div class="orb orb-3" aria-hidden="true" />
-
     <div class="account-body">
       <!-- 已登入 -->
       <template v-if="user">
@@ -109,46 +105,8 @@ const applyDemo = () => {
   flex-direction: column;
   height: 100dvh;
   overflow: hidden;
-  background-color: #fffaf0;
-  background-image:
-    radial-gradient(at 10% 20%, rgba(255, 245, 220, 0.8) 0px, transparent 50%),
-    radial-gradient(at 90% 10%, rgba(255, 230, 180, 0.7) 0px, transparent 50%),
-    radial-gradient(at 50% 50%, rgba(255, 190, 140, 0.6) 0px, transparent 60%),
-    linear-gradient(135deg, #fffcf5 0%, #ffe4cc 40%, #ffd1b3 70%, #ffc0a0 100%);
   position: relative;
 }
-
-.orb {
-  position: absolute;
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.orb-1 {
-  width: 300px; height: 300px;
-  background: radial-gradient(circle, rgba(255, 230, 160, 0.5) 0%, transparent 70%);
-  top: -80px; left: -60px;
-  animation: aOrbFloat1 18s ease-in-out infinite;
-}
-
-.orb-2 {
-  width: 240px; height: 240px;
-  background: radial-gradient(circle, rgba(255, 140, 90, 0.4) 0%, transparent 70%);
-  top: 30%; right: -50px;
-  animation: aOrbFloat2 22s ease-in-out infinite;
-}
-
-.orb-3 {
-  width: 280px; height: 280px;
-  background: radial-gradient(circle, rgba(255, 190, 130, 0.4) 0%, transparent 70%);
-  bottom: -60px; left: -30px;
-  animation: aOrbFloat3 16s ease-in-out infinite;
-}
-
-@keyframes aOrbFloat1 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(30px, 50px) scale(1.1); } }
-@keyframes aOrbFloat2 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-25px, 40px) scale(1.12); } }
-@keyframes aOrbFloat3 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(20px, -40px) scale(0.92); } }
 
 .account-body {
   flex: 1;
@@ -185,8 +143,8 @@ const applyDemo = () => {
 .user-avatar svg { width: 28px; height: 28px; }
 
 .user-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.user-email { font-size: 14px; font-weight: 500; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.user-since { font-size: 12px; color: var(--text-soft); }
+.user-email { font-size: var(--size-body); font-weight: 500; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-since { font-size: var(--size-label); color: var(--text-soft); }
 
 /* 訪客 */
 .guest-card {
@@ -212,8 +170,8 @@ const applyDemo = () => {
 
 .guest-icon svg { width: 28px; height: 28px; }
 
-.guest-title { font-size: 16px; font-weight: 500; color: var(--text-strong); }
-.guest-desc { font-size: 12px; color: var(--text-soft); line-height: 1.6; }
+.guest-title { font-size: var(--size-title); font-weight: 500; color: var(--text-strong); }
+.guest-desc { font-size: var(--size-label); color: var(--text-soft); line-height: 1.6; }
 
 /* 通用 action */
 .action-list { display: flex; flex-direction: column; gap: 8px; }
@@ -234,7 +192,7 @@ const applyDemo = () => {
 
 .action-row:active { transform: scale(0.98); }
 
-.action-label { font-family: 'Noto Sans TC', sans-serif; font-size: 14px; color: var(--text-strong); }
+.action-label { font-family: 'Noto Sans TC', sans-serif; font-size: var(--size-body); color: var(--text-strong); }
 
 .action-row svg { width: 20px; height: 20px; color: var(--text-soft); }
 
@@ -254,7 +212,7 @@ const applyDemo = () => {
 }
 
 .demo-title {
-  font-size: 16px;
+  font-size: var(--size-title);
   font-weight: 600;
   color: var(--text);
 }
@@ -268,7 +226,7 @@ const applyDemo = () => {
 }
 
 .demo-list li {
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
   line-height: 1.6;
 }
@@ -281,7 +239,7 @@ const applyDemo = () => {
   border: none;
   background: var(--accent);
   color: white;
-  font-size: 14px;
+  font-size: var(--size-body);
   font-family: 'Noto Sans TC', sans-serif;
   font-weight: 500;
   cursor: pointer;

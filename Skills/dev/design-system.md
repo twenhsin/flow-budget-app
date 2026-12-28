@@ -1,0 +1,98 @@
+# Skill: design-system
+
+> **版本**：現行版（單一最新狀態，修改直接覆蓋並於底部追加修訂紀錄）
+> **用途**：定義 Filo 的視覺設計系統規範、Token 引用標準、防飄移校準 SOP 與自動化檢查規則。
+> **關聯檔案**：`tokens.json`（唯一數值事實來源）、`Skills/dev/scan-hardcoded-values.js`
+
+---
+
+## 一、設計語言與視覺基調
+- **視覺風格**：暖橙漸層玻璃擬態（Warm Orange Glassmorphism）、圓角 pill、輕暖色陰影、半透明 surface。
+- **動態背景**：暖橙漸層搭配三個動態色球（黃暖光、橘光、桃光），統一由 `layouts/default.vue` 渲染。
+- **類別圖示與色票**：
+  - 類別 Icon：`Lucide Vue Next`（165 個 icon，15 個語意群組，定義於 `constants/lucide-icons.ts`）。
+  - 類別色票：莫蘭迪色票（66 個中淺色，L 45–88%，定義於 `constants/morandi-colors.json`）。
+
+---
+
+## 二、Design Token 架構與核心對照表
+專案採用三層 Token 架構（`primitive` → `semantic` → `component`），所有數值以根目錄的 **`tokens.json`** 為唯一事實來源（SSOT）。
+
+### 1. 核心語意色彩（Semantic Colors）
+
+| Semantic Token | CSS 變數 / 色值 | 用途說明 |
+| :--- | :--- | :--- |
+| `semantic.color.accent` | `var(--accent)` / `#E07A4F` | 主品牌色：主要按鈕、啟用狀態、互動元件 |
+| `semantic.color.accent-dark` | `var(--accent-dark)` / `#C4622D` | 深強調色：趨勢折線圖、數據強調 |
+| `semantic.color.destructive` | `#D04A20` | 警示色：登出、驗證錯誤提示 |
+| `semantic.color.text-primary` | `var(--text)` / `#8B5E3C` | 主要內文、金額數字 |
+| `semantic.color.text-secondary` | `var(--text-soft)` / `#B18272` | 輔助說明、次要標籤、圖表軸標籤 |
+| `semantic.color.text-strong` | `#3D2314` | 高對比文字：登入輸入框、帳號 Email |
+| `semantic.color.surface` | `rgba(255, 255, 255, 0.80)` | 卡片、輸入列預設半透明玻璃底色 |
+| `semantic.color.surface-solid` | `var(--surface-solid)` / `#FFF8F2` | 彈窗、底部抽屜等不透明表面 |
+| `semantic.color.border` | `rgba(196, 168, 130, 0.25)` | 卡片邊框、列表分隔線 |
+| `semantic.color.border-accent` | `rgba(224, 122, 79, 0.25)` | 表單輸入框邊框 |
+
+### 2. 字型與字級規範（Typography）
+- **UI 字型**：`'Noto Sans TC', sans-serif`（`primitive.font-family.sans`），預設字重 `300`（`weight-default`），啟用狀態 `500`（`weight-active`），金額 `600`～`700`。
+- **數字 / 標題字型**：`'Chivo Mono', monospace`（`primitive.font-family.mono`）。
+
+| Semantic Token | 數值 | 強制適用場景 |
+| :--- | :--- | :--- |
+| `size-display` | `42px` | 首頁大標題（Chivo Mono）、分析結果頁主數字 |
+| `size-amount-hero` | `28px` | 登入頁標題、月度總支出顯目金額 |
+| `size-title` | `16px` | 首頁說明文、登入頁副標、日期群組標題 |
+| `size-input` | `16px` | **所有 `<input>` 輸入框（強制 16px 防止 iOS 自動縮放）** |
+| `size-body` | `14px` | 分頁 Tab、按鈕文字、消費項目名稱、列表金額 |
+| `size-label` | `12px` | 底部導航標籤、類別小字、數據說明、查詢結果頁全頁文字 |
+| `size-chart-label` | `10px` | 圖表軸線刻度文字 |
+
+- **CSS 變數引用**：上表每個 token 在 `assets/css/main.css` 皆有同名變數（`var(--size-label)`、`var(--size-body)`、`var(--size-input)`、`var(--size-title)` 等），`.vue` 內字級一律以 `font-size: var(--size-*)` 引用。16px 依用途二選一：輸入框用 `--size-input`，其餘用 `--size-title`。
+
+### 3. 圓角與陰影（Radius & Elevation）
+- **互動元件（`radius.interactive`）**：`16px` — 按鈕、模式切換 Tab。
+- **卡片與彈窗（`radius.card`）**：`24px` — 資訊卡片、Modal、Toast 提示。
+- **膠囊與頭像（`radius.pill` / `avatar`）**：`100px` / `50%` — 首頁輸入列、圓形 Icon 按鈕。
+- **卡片陰影（`shadow.card`）**：`0 2px 16px rgba(196, 98, 45, 0.08)`（統一使用品牌暖棕陰影，禁止純黑高對比陰影）。
+
+---
+
+## 三、元件組裝與佈局鐵律
+1. **背景透明原則**：任何頁面（`pages/*.vue`）與卡片容器嚴禁設定不透明背景色，必須透出 `layouts/default.vue` 的動態暖橙漸層。
+2. **容器寬度**：全站主容器最大寬度 `430px`，水平置中（`margin: 0 auto`）。
+3. **查詢結果頁（`pages/query-result.vue`）鎖定規格**：
+   - Header 區與總結區背景永遠透明，禁止添加 `background`、`bg-*`、`backdrop-*`。
+   - 數據條固定為三層疊層（底色 `#e0ccba` → 類別色 → 橘色）。
+   - 區塊內距 `padding: 24px`、區塊間距 `24px`，明細列表與說明文字統一 `12px`（大金額標題與 SVG 圖表軸線字級維持現有視覺層級；明細日期格式 `M/D`）。
+   - 趨勢折線圖線條顏色必須動態呼叫 `catColor(類別名稱)`，不可寫死單一顏色。
+
+---
+
+## 四、允許保留的 Hardcoded 例外清單
+以下特定情境因技術或動畫限制，允許不透過 `tokens.json` 變數引用（其餘一律視為違規）：
+1. `layouts/default.vue` 內動態光球（Animation orb）的 `@keyframes` `rgba` 漸層色。
+2. 微互動 hover 或背景淡色染（`rgba(224, 122, 79, 0.08 / 0.1 / 0.15)`）。
+3. 內嵌 `<svg>` 的 `fill` 屬性色碼（`#E07A4F`、`#90C8A0`），因部分 SVG 行內樣式無法解析 CSS variables。
+4. 數據條底色 `#e0ccba`（依 `docs/DECISIONS.md` 規格保留）與比例條背景 `#E8E0D8`。
+
+---
+
+## 五、視覺調整與防飄移 SOP（Claude Design / 截圖修改流程）
+當透過截圖、口述指令或外部工具（如 Claude Design 轉 `pen.dev`）調整介面時，必須嚴格執行以下四步驟，防止設計規則飄移：
+
+1. **比對與收斂（防飄移攔截）**：
+   - 外部工具匯入的數值（如相近的橘色 `#EC844C`、圓角 `20px` 或 `22px`、字級 `11px` 或 `13px`），**在寫入程式碼前必須強制對齊 `tokens.json` 既有標準值**（例如統一收斂為 `#E07A4F`、`16px`/`24px`、`12px`/`14px`）。
+2. **先改 Token，再改元件（SSOT 原則）**：
+   - 若確實需要調整視覺數值或新增樣式變體，**必須先修改根目錄 `tokens.json`**，確認 `primitive` 與 `semantic` 層級定義完整後，才更新對應 `.vue` 元件引用。
+3. **執行自動化防呆檢查**：
+   - 每次修改樣式或元件後，執行 `node Skills/dev/scan-hardcoded-values.js`（或對應 npm script），掃描 `pages/` 與 `components/` 是否出現未列入第四節例外清單的寫死色碼與字級。
+   - 腳本每次執行時動態讀取 `tokens.json` 比對，報告分三區：❌ 違規（附建議 token）、⚠️ 需決策（頁面自帶光球色）、ℹ️ 提示（圓角不在 token 內，不計違規）。有違規時結束代碼為 `1`，可接 pre-commit / CI。
+   - 加上 `--verbose`（`node Skills/dev/scan-hardcoded-values.js --verbose`）可額外列出被第四節白名單排除的每一筆（標註命中 W1–W4 哪一條），用於確認白名單沒有誤放真正的違規。
+4. **同步更新修訂紀錄**：
+   - 若本次調整涉及新增 Token 或修改設計規範，任務結束前必須在下方「修訂紀錄」追加一行說明。
+
+---
+
+## 修訂紀錄（Revision Log）
+- **2026-12-25**：從舊版 `CLAUDE.md` 抽離視覺規範並建立初版 `Skills/dev/design-system.md`，確立 `tokens.json` 單一事實來源、查詢結果頁鎖定規格及外部設計防飄移收斂 SOP。
+- **2026-12-25**：`scan-hardcoded-values.js` 改為動態讀取 `tokens.json` 並內建第四節白名單，第五節補 `--verbose` 用法；新增字級 CSS 變數（`--size-*`）並於第二節明訂引用方式；第三節查詢結果頁字級規格由「全頁統一 12px」更正為「明細列表與說明文字統一 12px」，與實際畫面一致。

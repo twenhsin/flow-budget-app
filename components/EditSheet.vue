@@ -567,7 +567,7 @@ const save = () => emit('save', { ...form })
 }
 
 h3 {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 400;
   color: var(--text);
 }
@@ -601,7 +601,7 @@ h3 {
 
 .edit-field label {
   display: block;
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   margin-bottom: 6px;
   letter-spacing: 0.05em;
@@ -615,7 +615,7 @@ h3 {
   border-radius: var(--radius-md);
   background: white;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 16px;
+  font-size: var(--size-input);
   color: var(--text);
   outline: none;
   transition: border-color 0.2s;
@@ -637,7 +637,7 @@ h3 {
   border-radius: var(--radius-md);
   background: white;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text);
   cursor: pointer;
   display: flex;
@@ -684,7 +684,7 @@ h3 {
 
 .category-list li {
   padding: 10px 14px;
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text);
   cursor: pointer;
   transition: background 0.12s;
@@ -745,7 +745,7 @@ h3 {
 .cat-add-item {
   color: var(--accent) !important;
   border-bottom: 1px solid var(--border);
-  font-size: 12px !important;
+  font-size: var(--size-label) !important;
 }
 
 .cat-add-item svg {
@@ -785,7 +785,7 @@ h3 {
 }
 
 .add-modal-title {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 500;
   color: var(--text);
   margin-bottom: 16px;
@@ -798,7 +798,7 @@ h3 {
   border-radius: var(--radius-md);
   background: white;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 16px;
+  font-size: var(--size-input);
   color: var(--text);
   outline: none;
   box-sizing: border-box;
@@ -811,7 +811,7 @@ h3 {
 }
 
 .add-cat-error {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-error);
   text-align: center;
   margin-bottom: 10px;
@@ -829,7 +829,7 @@ h3 {
   border-radius: var(--radius-pill);
   border: none;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 14px;
+  font-size: var(--size-body);
   cursor: pointer;
   transition: all 0.18s;
 }
@@ -860,7 +860,7 @@ h3 {
   gap: 12px;
   padding: 16px 0 8px;
   color: var(--text-soft);
-  font-size: 14px;
+  font-size: var(--size-body);
 }
 
 .add-spinner {
@@ -892,7 +892,7 @@ h3 {
   border: 1.5px solid rgba(224, 122, 79, 0.35);
   background: transparent;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--accent);
   cursor: pointer;
   transition: background 0.15s;
@@ -990,7 +990,7 @@ h3 {
 }
 
 .preview-name {
-  font-size: 16px;
+  font-size: var(--size-title);
   color: var(--text);
   font-weight: 400;
 }
@@ -1021,7 +1021,7 @@ h3 {
   border-radius: var(--radius-pill);
   border: none;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 14px;
+  font-size: var(--size-body);
   cursor: pointer;
   transition: all 0.18s;
 }

@@ -12,7 +12,7 @@ export default defineNuxtConfig({
       sameSite: 'lax',
       secure: true,
     },
-  }
+  },
   app: {
     head: {
       title: 'Filo',

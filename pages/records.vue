@@ -1,9 +1,5 @@
 <template>
   <div class="records-screen">
-    <div class="orb orb-1" aria-hidden="true" />
-    <div class="orb orb-2" aria-hidden="true" />
-    <div class="orb orb-3" aria-hidden="true" />
-
     <!-- Month Navigation + Summary (fixed top) -->
     <div class="records-header">
       <div class="month-nav">
@@ -258,11 +254,14 @@ const saveEdit = async (record: BudgetRecord) => {
     updateGuestExpense(record.id, { name: record.name, amount: record.amount, category: record.category })
   }
   else {
+    // 存檔後改了類別 → 記為使用者修正（只改品項或金額不算）
+    const categoryChanged = record.category !== editingRecord.value?.category
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await (supabase as any).from('expenses').update({
       name: record.name,
       amount: record.amount,
       category: record.category,
+      ...(categoryChanged && { is_user_corrected: true, corrected_at: new Date().toISOString() }),
     }).eq('id', record.id)
   }
   isSaving.value = false
@@ -297,6 +296,7 @@ const saveNewRecord = async (record: BudgetRecord): Promise<string[]> => {
     category: record.category,
     input_method: 'text',
     user_id: user.value?.id ?? null,
+    ai_category: record.aiCategory ?? null,
   }]).select('id')
   isSaving.value = false
   await fetchRecords()
@@ -383,7 +383,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   transform: translateX(-50%);
   width: calc(100% - 48px);
   max-width: 382px;
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 500;
   color: var(--accent);
   text-align: center;
@@ -395,7 +395,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
 }
 
 .quota-remaining-hint {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--accent);
   text-align: center;
   padding: 4px 0;
@@ -406,128 +406,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   flex-direction: column;
   height: 100dvh;
   overflow: hidden;
-  background-color: #fffaf0;
-  background-image:
-    radial-gradient(at 10% 20%, rgba(255,245,220,0.8) 0px, transparent 50%),
-    radial-gradient(at 90% 10%, rgba(255,230,180,0.7) 0px, transparent 50%),
-    radial-gradient(at 50% 50%, rgba(255,190,140,0.6) 0px, transparent 60%),
-    radial-gradient(at 20% 80%, rgba(255,210,190,0.5) 0px, transparent 50%),
-    radial-gradient(at 80% 90%, rgba(255,160,140,0.4) 0px, transparent 50%),
-    linear-gradient(135deg, #fffcf5 0%, #ffe4cc 40%, #ffd1b3 70%, #ffc0a0 100%);
   position: relative;
-}
-
-@property --rc1 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: rgba(255, 230, 160, 0.6);
-}
-
-@property --rc2 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: rgba(255, 140, 90, 0.48);
-}
-
-@property --rc3 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: rgba(255, 190, 130, 0.48);
-}
-
-.orb {
-  position: absolute;
-  border-radius: 50%;
-  pointer-events: none;
-  will-change: transform;
-  z-index: 0;
-}
-
-.orb-1 {
-  width: 360px;
-  height: 360px;
-  background: radial-gradient(circle, var(--rc1) 0%, transparent 70%);
-  top: -120px;
-  left: -80px;
-  animation:
-    rOrbFloat1 16s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
-    rOrbColor1 11s ease-in-out infinite;
-}
-
-.orb-2 {
-  width: 300px;
-  height: 300px;
-  background: radial-gradient(circle, var(--rc2) 0%, transparent 70%);
-  top: 30%;
-  right: -60px;
-  animation:
-    rOrbFloat2 20s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite,
-    rOrbColor2 15s ease-in-out infinite;
-}
-
-.orb-3 {
-  width: 340px;
-  height: 340px;
-  background: radial-gradient(circle, var(--rc3) 0%, transparent 70%);
-  bottom: -80px;
-  left: -40px;
-  animation:
-    rOrbFloat3 18s cubic-bezier(0.55, 0.085, 0.68, 0.53) infinite,
-    rOrbColor3 13s ease-in-out infinite;
-}
-
-@keyframes rOrbFloat1 {
-  0%   { transform: translate(0, 0)         scale(1); }
-  18%  { transform: translate(80px, 160px)  scale(1.3); }
-  35%  { transform: translate(30px, 340px)  scale(0.8); }
-  52%  { transform: translate(140px, 500px) scale(1.4); }
-  70%  { transform: translate(60px, 620px)  scale(0.75); }
-  85%  { transform: translate(-20px, 420px) scale(1.15); }
-  100% { transform: translate(0, 0)         scale(1); }
-}
-
-@keyframes rOrbFloat2 {
-  0%   { transform: translate(0, 0)           scale(1); }
-  15%  { transform: translate(-60px, -180px)  scale(0.7); }
-  32%  { transform: translate(-130px, 80px)   scale(1.35); }
-  50%  { transform: translate(-50px, 320px)   scale(0.85); }
-  67%  { transform: translate(-160px, 180px)  scale(1.4); }
-  82%  { transform: translate(-80px, -100px)  scale(0.9); }
-  100% { transform: translate(0, 0)           scale(1); }
-}
-
-@keyframes rOrbFloat3 {
-  0%   { transform: translate(0, 0)           scale(1); }
-  20%  { transform: translate(100px, -200px)  scale(1.25); }
-  38%  { transform: translate(60px, -420px)   scale(0.72); }
-  55%  { transform: translate(180px, -560px)  scale(1.38); }
-  72%  { transform: translate(90px, -320px)   scale(0.8); }
-  88%  { transform: translate(40px, -140px)   scale(1.2); }
-  100% { transform: translate(0, 0)           scale(1); }
-}
-
-@keyframes rOrbColor1 {
-  0%   { --rc1: rgba(255, 230, 160, 0.6); }
-  28%  { --rc1: rgba(255, 150, 100, 0.5); }
-  55%  { --rc1: rgba(255, 190, 150, 0.55); }
-  78%  { --rc1: rgba(255, 110, 80, 0.4); }
-  100% { --rc1: rgba(255, 230, 160, 0.6); }
-}
-
-@keyframes rOrbColor2 {
-  0%   { --rc2: rgba(255, 140, 90, 0.48); }
-  25%  { --rc2: rgba(255, 220, 140, 0.52); }
-  52%  { --rc2: rgba(255, 100, 75, 0.42); }
-  75%  { --rc2: rgba(255, 185, 120, 0.5); }
-  100% { --rc2: rgba(255, 140, 90, 0.48); }
-}
-
-@keyframes rOrbColor3 {
-  0%   { --rc3: rgba(255, 190, 130, 0.48); }
-  30%  { --rc3: rgba(255, 120, 85, 0.44); }
-  58%  { --rc3: rgba(255, 240, 170, 0.56); }
-  82%  { --rc3: rgba(255, 160, 110, 0.5); }
-  100% { --rc3: rgba(255, 190, 130, 0.48); }
 }
 
 /* Header (month nav + summary) */
@@ -569,7 +448,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
 }
 
 .month-label {
-  font-size: 16px;
+  font-size: var(--size-title);
   font-weight: 500;
   color: var(--text);
   letter-spacing: 0.04em;
@@ -584,7 +463,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
 }
 
 .summary-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
@@ -610,7 +489,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
 .records-empty {
   padding: 48px 16px;
   text-align: center;
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
 }
 
@@ -633,12 +512,12 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
 }
 
 .group-date {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
 .group-subtotal {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   font-variant-numeric: tabular-nums;
 }
@@ -689,7 +568,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
 }
 
 .row-name {
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -697,12 +576,12 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
 }
 
 .row-cat {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
 .row-amount {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -755,7 +634,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   border: none;
   background: transparent;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 16px;
+  font-size: var(--size-input);
   font-weight: 300;
   color: var(--text);
   outline: none;
@@ -864,7 +743,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   transform: translateX(-50%);
   background: var(--error-bg);
   color: white;
-  font-size: 12px;
+  font-size: var(--size-label);
   padding: 8px 16px;
   border-radius: var(--radius-lg);
   white-space: nowrap;

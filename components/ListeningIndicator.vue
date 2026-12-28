@@ -43,7 +43,7 @@ defineProps<{ visible: boolean; transcript?: string }>()
 .listen-dot:nth-child(3) { animation-delay: 0.4s; }
 
 .listen-text {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text);
   font-weight: 300;
 }

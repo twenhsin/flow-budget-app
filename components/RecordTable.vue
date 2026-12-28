@@ -55,7 +55,7 @@ const totalAmount = computed(() => props.records.reduce((s, r) => s + r.amount, 
   justify-content: space-between;
   align-items: center;
   padding: 10px 16px;
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   border-bottom: 1px solid var(--border);
 }
@@ -102,7 +102,7 @@ const totalAmount = computed(() => props.records.reduce((s, r) => s + r.amount, 
 }
 
 .row-name {
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -110,12 +110,12 @@ const totalAmount = computed(() => props.records.reduce((s, r) => s + r.amount, 
 }
 
 .row-cat {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 
 .row-amount {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -148,7 +148,7 @@ const totalAmount = computed(() => props.records.reduce((s, r) => s + r.amount, 
 .table-empty {
   padding: 28px 16px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
 }
 </style>

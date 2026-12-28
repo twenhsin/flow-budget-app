@@ -230,7 +230,7 @@ onUnmounted(() => stopCamera())
   top: calc(52px + env(safe-area-inset-top));
   left: 24px;
   color: white;
-  font-size: 16px;
+  font-size: var(--size-title);
   font-weight: 300;
   letter-spacing: 0.04em;
 }
@@ -327,7 +327,7 @@ onUnmounted(() => stopCamera())
 
 .analyzing-text {
   color: white;
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 300;
   letter-spacing: 0.06em;
 }
@@ -339,7 +339,7 @@ onUnmounted(() => stopCamera())
   transform: translateX(-50%);
   background: var(--error-bg);
   color: white;
-  font-size: 14px;
+  font-size: var(--size-body);
   padding: 10px 20px;
   border-radius: var(--radius-lg);
   white-space: nowrap;

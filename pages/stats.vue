@@ -27,7 +27,7 @@ h2 {
 }
 
 p {
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
 }
 </style>

@@ -217,7 +217,7 @@ const goCamera = () => {
   transform: translateX(-50%);
   width: calc(100% - 48px);
   max-width: 382px;
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--accent);
   text-align: center;
   padding: 10px 20px;
@@ -228,7 +228,7 @@ const goCamera = () => {
 }
 
 .quota-remaining-hint {
-  font-size: 16px;
+  font-size: var(--size-title);
   color: #8b5e3c;
   margin-left: auto;
 }
@@ -250,7 +250,7 @@ const goCamera = () => {
 
 .home-header {
   padding: 52px 24px 0;
-  font-size: 16px;
+  font-size: var(--size-title);
   color: var(--text-soft);
   letter-spacing: 0.05em;
 }
@@ -282,7 +282,7 @@ const goCamera = () => {
 .mode-tab {
   padding: 9px 20px;
   border-radius: var(--radius-pill);
-  font-size: 14px;
+  font-size: var(--size-body);
   border: none;
   cursor: pointer;
   transition: all 0.2s;
@@ -314,7 +314,7 @@ const goCamera = () => {
   border: none;
   background: transparent;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 16px;
+  font-size: var(--size-input);
   font-weight: 300;
   color: var(--text);
   outline: none;
@@ -418,7 +418,7 @@ const goCamera = () => {
   transform: translateX(-50%);
   background: var(--error-bg);
   color: white;
-  font-size: 14px;
+  font-size: var(--size-body);
   padding: 10px 20px;
   border-radius: var(--radius-lg);
   white-space: nowrap;

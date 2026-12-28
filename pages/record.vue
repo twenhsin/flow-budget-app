@@ -209,7 +209,8 @@ const openEdit = (index: number) => {
 }
 
 const saveEdit = (record: BudgetRecord) => {
-  updateRecord(editingIndex.value, record)
+  // EditSheet 只回傳表單欄位，合併回原紀錄以保留 aiCategory（修正判斷用）
+  updateRecord(editingIndex.value, { ...pendingRecords.value[editingIndex.value], ...record })
   editVisible.value = false
 }
 
@@ -235,13 +236,21 @@ const confirmRecord = async () => {
   isSaving.value = true
   saveError.value = ''
 
-  const rows = pendingRecords.value.map(r => ({
-    name: r.name,
-    amount: r.amount,
-    category: r.category,
-    input_method: isConfirmMode.value ? 'text' : mode.value,
-    user_id: user.value?.id ?? null,
-  }))
+  const now = new Date().toISOString()
+  const rows = pendingRecords.value.map((r) => {
+    // 存檔前把 AI 建議的類別改掉 → 記為使用者修正（類別修正記憶，ai-prompt-builder 第二節）
+    const corrected = !!r.aiCategory && r.category !== r.aiCategory
+    return {
+      name: r.name,
+      amount: r.amount,
+      category: r.category,
+      input_method: isConfirmMode.value ? 'text' : mode.value,
+      user_id: user.value?.id ?? null,
+      ai_category: r.aiCategory ?? null,
+      is_user_corrected: corrected,
+      corrected_at: corrected ? now : null,
+    }
+  })
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { error } = await (supabase as any).from('expenses').insert(rows)
@@ -263,7 +272,7 @@ const confirmRecord = async () => {
 
 <style scoped>
 .quota-remaining-hint {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--accent);
   text-align: center;
   padding-bottom: 6px;
@@ -388,7 +397,7 @@ const confirmRecord = async () => {
   border: none;
   background: transparent;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 16px;
+  font-size: var(--size-input);
   font-weight: 300;
   color: var(--text);
   text-align: center;
@@ -480,7 +489,7 @@ const confirmRecord = async () => {
   transform: translateX(-50%);
   background: var(--error-bg);
   color: white;
-  font-size: 14px;
+  font-size: var(--size-body);
   padding: 10px 20px;
   border-radius: var(--radius-lg);
   white-space: nowrap;

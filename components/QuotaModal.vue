@@ -58,13 +58,13 @@ const contact = () => {
 }
 
 .quota-modal-title {
-  font-size: 16px;
+  font-size: var(--size-title);
   font-weight: 600;
   color: var(--text);
 }
 
 .quota-modal-desc {
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
   line-height: 1.6;
 }
@@ -79,7 +79,7 @@ const contact = () => {
   flex: 1;
   padding: 10px 0;
   border-radius: 999px;
-  font-size: 14px;
+  font-size: var(--size-body);
   font-family: 'Noto Sans TC', sans-serif;
   font-weight: 500;
   cursor: pointer;

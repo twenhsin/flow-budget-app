@@ -41,7 +41,7 @@ const dismiss = () => {
 }
 
 .quota-banner-text {
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 500;
   color: var(--text-soft);
   line-height: 1.4;
@@ -53,7 +53,7 @@ const dismiss = () => {
   margin-left: 8px;
   background: transparent;
   border: none;
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
   cursor: pointer;
   padding: 2px 4px;

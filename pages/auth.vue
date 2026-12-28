@@ -272,7 +272,7 @@ const handleSubmit = async () => {
 }
 
 .auth-sub {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   text-align: center;
   margin-bottom: 28px;
@@ -293,7 +293,7 @@ const handleSubmit = async () => {
   background: transparent;
   border-radius: var(--radius-pill);
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 14px;
+  font-size: var(--size-body);
   color: var(--text-soft);
   cursor: pointer;
   transition: all 0.2s;
@@ -318,7 +318,7 @@ const handleSubmit = async () => {
 }
 
 .field-label {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-soft);
   letter-spacing: 0.04em;
 }
@@ -329,7 +329,7 @@ const handleSubmit = async () => {
   border-radius: var(--radius-md);
   background: var(--surface);
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 16px;
+  font-size: var(--size-input);
   color: var(--text-strong);
   outline: none;
   transition: border-color 0.15s;
@@ -344,13 +344,13 @@ const handleSubmit = async () => {
 }
 
 .auth-error {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--destructive);
   text-align: center;
 }
 
 .auth-success {
-  font-size: 12px;
+  font-size: var(--size-label);
   color: var(--text-success);
   text-align: center;
   line-height: 1.5;
@@ -370,7 +370,7 @@ const handleSubmit = async () => {
   background: transparent;
   color: var(--text-soft);
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 500;
   cursor: pointer;
   transition: all 0.18s;
@@ -388,7 +388,7 @@ const handleSubmit = async () => {
   background: var(--accent);
   color: white;
   font-family: 'Noto Sans TC', sans-serif;
-  font-size: 14px;
+  font-size: var(--size-body);
   font-weight: 500;
   cursor: pointer;
   transition: all 0.18s;

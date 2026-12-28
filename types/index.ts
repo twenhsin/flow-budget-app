@@ -5,6 +5,8 @@ export interface BudgetRecord {
   category: string
   created_at?: string
   user_id?: string
+  /** AI 解析當下建議的類別；存檔時與最終類別比對，判斷是否為使用者修正 */
+  aiCategory?: string
 }
 
 export type EntryMode = 'voice' | 'text' | 'camera'
