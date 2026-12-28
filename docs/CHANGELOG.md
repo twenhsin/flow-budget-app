@@ -2,6 +2,18 @@
 
 ## 2026-12-28
 
+### AI 核心重構｜步驟 B：意圖路由 Prompt 改寫
+- **新增 `server/utils/queryRouter.ts`**：`routeQuery()`（呼叫 GPT，`temperature: 0`＋JSON mode）、`normalizeRouterOutput()`（未知值退回安全預設、類別不存在降級為關鍵字、`matchedItems` 必須來自真實帳本）、`routerToPlan()`
+- **`promptBuilder.ts` 新增 `buildQueryRouterPrompt()`**：廢除 12 類例句表與「禁止語意推斷」規則，改為先選 4 個 Action、再描述使用者想看的結果選版型；帶入真實類別＋90 天 Top 50 品項。新增 `getGuestFrequentItems()` 供訪客使用
+- **日期改由 server 換算**（CLAUDE.md 4.4）：AI 只輸出時間代號，`queryDates.ts` 新增 `resolveTimeRange()` 計算本期與前一期；移除舊的日期對照表
+- **反問門檻拉高**：單一關鍵字直接查本月；僅指代不明才回傳 `needs_clarification`
+- **回傳新增欄位**（新增不取代）：`action`、`summary_text`、`matched`、`excluded`、`clarification`；舊欄位全部保留
+- 過渡行為：`needs_clarification` 先回傳本月總額＋`clarification`；`reasoning_analysis` 先列出相關明細（步驟 C／D 完成後替換）
+- **新增 `scripts/eval/query-router.eval.mjs`**：20 題路由 Eval（呼叫 OpenAI，金鑰僅從 `.env` 載入、不輸出）
+- **驗證**：路由 Eval 20/20，連續三輪；等價測試補上新版路由輸出後仍 32 項不一致 0（同一意圖經新日期換算與篩選，結果與舊版相同）；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤
+- **修正**：步驟 A 的 `scripts/eval/harness/register.mjs` 以 `globalThis.x =` 掛全域函式，導致 `nuxi typecheck` 把它推斷為全域型別、`server/api/*` 多出 7 個型別錯誤（build 不受影響），改為 `Object.assign(globalThis, …)`
+- Skills 同步：`query-action-library.md`（兩項決策＋時間代號、品項比對規則）、`ai-prompt-builder.md`
+
 ### AI 核心重構｜步驟 A：query-expenses 模組拆分（行為不變）
 - `server/api/query-expenses.post.ts` 897 → 約 300 行，只負責串流程；GPT 解析段落原樣保留
 - 新增 `server/utils/queryDates.ts`：台灣時區日曆與相對日期對照表

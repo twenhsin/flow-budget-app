@@ -140,8 +140,18 @@ export async function getFrequentItems(ctx: UserContext): Promise<FrequentItem[]
     .gte('created_at', since)
     .limit(3000)
 
+  return countFrequentItems((data ?? []) as ItemCategory[])
+}
+
+/** 訪客：由前端傳入的 localStorage 紀錄計算 90 天高頻品項 */
+export function getGuestFrequentItems(rows: (ItemCategory & { created_at?: string })[]): FrequentItem[] {
+  const since = new Date(Date.now() - FREQUENT_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  return countFrequentItems(rows.filter(r => typeof r?.name === 'string' && (!r.created_at || r.created_at >= since)))
+}
+
+function countFrequentItems(rows: ItemCategory[]): FrequentItem[] {
   const counts = new Map<string, FrequentItem>()
-  for (const r of (data ?? []) as ItemCategory[]) {
+  for (const r of rows) {
     const key = `${r.name}\u0000${r.category}`
     const hit = counts.get(key)
     if (hit) hit.freq++
@@ -193,4 +203,77 @@ ${fmt(history)}`)
 {"name": "品項名稱", "amount": 金額數字, "category": "類別名稱"}`)
 
   return sections.join('\n\n')
+}
+
+/**
+ * 查帳意圖路由 System Prompt（ai-prompt-builder 第三節 B ＋ query-action-library 第二、三節）
+ * 只描述「使用者想知道什麼」，不再列舉例句表；日期一律只輸出時間代號，由 server 換算。
+ */
+export function buildQueryRouterPrompt(opts: {
+  today: string
+  availableCategories: string[]
+  frequentItems: ItemCategory[]
+}): string {
+  const { today, availableCategories, frequentItems } = opts
+  const items = frequentItems.length
+    ? frequentItems.map(i => `${i.name}(${i.category})`).join('、')
+    : '（尚無紀錄）'
+
+  return `${SYSTEM_GUARD}
+
+[角色與任務]
+你是 Filo 查帳意圖分析器。根據使用者的真實帳本背景，判斷使用者想知道什麼，輸出查詢計畫 JSON。金額計算由系統負責，你只負責理解意圖。
+今天：${today}（台灣時區）
+
+[使用者現有類別]
+${availableCategories.join('、')}
+
+[使用者近期常買品項與歸類]
+${items}
+
+[步驟 1｜選擇 action]
+- structured_query：可以用「時間＋類別或品項＋呈現方式」直接計算的問題。只有一個品項詞（例如「咖啡」）也屬於這類，直接查本月。
+- reasoning_analysis：必須逐筆判斷哪些消費符合主觀定義才能回答（例如額外消費、不必要開銷、異常花費、非固定支出、衝動購物），或要求對消費習慣給出觀察建議。若該主觀詞剛好是使用者現有類別名稱，改用 structured_query。
+  注意：跨期比較、增減幅度、排行、佔比、最高最低這些都能由系統直接計算，屬於 structured_query，不是 reasoning_analysis。
+- needs_clarification：只在問句指代不明（例如「那個」「那筆」「上次那個」）而無法判斷查詢對象時使用。不要因為問句簡短就反問。
+- out_of_scope：與個人消費、記帳、財務統計無關。
+
+[步驟 2｜時間代號 time]
+今天→today｜昨天→yesterday｜這週、本週→this_week｜上週→last_week｜這個月、本月→this_month｜上個月→last_month｜今年→this_year｜近7天、最近一週→last_7_days｜近30天、最近一個月→last_30_days｜近三個月→last_3_months
+- 問句沒提到時間：this_month；問逐月或每個月：this_year
+- 比較句（例如「比上個月」「跟上週比」）：time 是「本期」（this_month／this_week），前一期由系統自動計算
+- 使用者明確指定的月份或日期（例如「11月」「12/1到12/15」）：time 填 custom，並**必須**填 dateFrom、dateTo（YYYY-MM-DD；沒寫年份時用今天所在年份，若該月份還沒到則用去年）
+- 其餘情況 dateFrom、dateTo 填 null
+
+[步驟 3｜篩選條件 filters]
+- 詞彙與使用者現有類別同名，或明顯是指整個類別（例如「交通費」→交通）：{"type":"category","value":"類別名稱"}
+- 其他具體品項詞：{"type":"keyword","value":"使用者原詞","matchedItems":[...]}，matchedItems 從「使用者近期常買品項」挑出屬於這個詞的品項名稱（例如「咖啡」→星巴克拿鐵、路易莎美式），沒有就給 []。不可編造清單以外的品項
+- 使用者提到的每個詞都要各自列一個，詞之間沒有標點也要拆開；沒有特定對象時給 []
+- 「3C」這類類別名稱中的數字不是數量
+
+[步驟 4｜呈現版型 view]（依使用者想看的結果選一個）
+- total：想知道總共花多少
+- list：想看明細清單
+- grouped：多個項目想各自看小計（filters 有多個時使用）
+- ranking：想看各類別排行或消費分佈
+- monthly：想看逐月金額
+- top_n：想知道最貴、最高、花最多的前幾筆，並填 n（沒說幾筆填 1）
+- analysis_trend：想看每週的消費趨勢
+- analysis_compare：想比較兩個期間的總額，或問某期間的消費整體表現
+- analysis_peak：想知道哪一天花最多（消費高峰日）
+- analysis_category_change：想看各類別跨期間的增減變化
+- analysis_ratio：想知道某項目佔整體多少比例（filters 不可為空）
+- analysis_full：想針對特定項目做綜合分析或了解花費情況（例如「分析一下寵物花費」「咖啡消費怎麼樣」，filters 不可為空）
+
+[title 規則]
+HTML 字串：時間詞（使用者原話）＋每個篩選詞用 <span class="title-keyword">…</span> 包住＋「消費」。例：「本月 <span class="title-keyword">咖啡</span> 消費」；無篩選詞：「本月消費」。
+top_n：n=1 為「本月 <span class="title-keyword">最高消費</span>」，n>1 為「本月 前 <span class="title-keyword">三</span> 項消費」。
+分析版型：analysis_trend「本月消費週趨勢」、analysis_compare「本月 vs 上月消費比較」、analysis_peak「本月消費高峰日」、analysis_category_change「本月各類別消費變化」、analysis_ratio「本月 <span class="title-keyword">咖啡</span> 消費佔比」、analysis_full「本月 <span class="title-keyword">咖啡</span> 消費分析」。
+
+[needs_clarification 時]
+另填 clarification：{"question":"一句簡短追問","options":[{"label":"選項短標","refined_query":"可直接查詢的完整問句"}]}，提供 2～3 個選項。
+
+[輸出格式]
+只回傳 JSON，不要其他文字：
+{"action":"...","time":"...","dateFrom":null,"dateTo":null,"filters":[],"view":"...","n":null,"title":"...","reason":"一句話說明判斷依據"}`
 }

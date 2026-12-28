@@ -116,4 +116,5 @@ AI 在未看過使用者真實帳本前，只會用通用常識盲猜。每次�
 
 ## 修訂紀錄（Revision Log）
 - **2026-12-26**：建立初版 `Skills/product/ai-prompt-builder.md`，確立從 Supabase 動態注入可用類別、手動修正習慣（解決標籤不記憶問題）與高頻消費詞彙的 System Prompt 組裝標準。
+- **2026-12-28**：查帳路由接入（`buildQueryRouterPrompt()`、`server/utils/queryRouter.ts`）：帶入可用類別＋90 天 Top 50；訪客的 Top 50 由前端傳入的 localStorage 紀錄以 `getGuestFrequentItems()` 計算。路由請求改用 `temperature: 0` 與 JSON mode。
 - **2026-12-26**：第一階段實作落地（`server/utils/promptBuilder.ts`、`parse-entry.post.ts` 接入）。新增 `ai_category`／`corrected_at` 欄位定義、兩個修正寫入點、Exact Match 優先攔截與訪客補位規則；修正第二節第 2 點 SQL（DISTINCT＋ORDER BY 在 Postgres 不合法）改為 JS 端「同品項取最新」去重；註明輸出格式第一階段維持單筆。

@@ -25,6 +25,10 @@ mkdirSync(dir, { recursive: true })
 const baselineFile = path.join(dir, `baseline-${ref}.ts`)
 writeFileSync(baselineFile, baselineSrc)
 
+// 固定「今天」為測試帳本的基準日（2026-12-26 台灣時間），新版路由的日期換算才可重現
+const FIXED_NOW = Date.parse('2026-12-26T04:30:00Z')
+Date.now = () => FIXED_NOW
+
 const baseline = (await import(pathToFileURL(baselineFile).href)).default
 const current = (await import(pathToFileURL(path.join(ROOT, 'server/api/query-expenses.post.ts')).href)).default
 
@@ -39,7 +43,7 @@ const run = silence(async (handler, gptContents, question, guest) => {
   mockOpenAI(gptContents)
   const event = {
     body: { question, userCategories: customCategories, ...(guest && { guestExpenses: structuredClone(guestExpenses) }) },
-    client: mockClient({ expenses: structuredClone(expenses) }, { id: USER_ID }),
+    client: mockClient({ expenses: structuredClone(expenses), categories: customCategories.map(name => ({ user_id: USER_ID, name })) }, { id: USER_ID }),
     user: { id: USER_ID },
   }
   try { return await handler(event) }
