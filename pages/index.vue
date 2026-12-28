@@ -183,7 +183,7 @@ const handleSubmit = async () => {
       body,
     })
     queryResult.value = data
-    await incrementQuota()
+    if (isBillableQueryAction(data.action)) await incrementQuota()
     navigateTo('/query-result')
   }
   catch (e: unknown) {

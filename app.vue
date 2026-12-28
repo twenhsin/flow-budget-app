@@ -1,11 +1,3 @@
-<script setup>
-useHead({
-  script: [
-    { src: 'https://mcp.figma.com/mcp/html-to-design/capture.js', async: true }
-  ]
-})
-</script>
-
 <template>
   <div class="app-shell">
     <div class="orb orb-1" aria-hidden="true" />

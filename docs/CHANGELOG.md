@@ -2,6 +2,13 @@
 
 ## 2026-12-28
 
+### 上線前調整
+- **額度扣減規則**：`composables/useQuota.ts` 新增 `isBillableQueryAction()`，`pages/index.vue` 與 `pages/query-result.vue` 改為只在 `structured_query`／`reasoning_analysis` 時扣額度；`needs_clarification`、`out_of_scope` 不扣（`out_of_scope` 原本即因 422 錯誤不會扣，改為明文規則）。記帳解析（`parse-entry`）的扣額度不受影響
+- **移除開發用 Figma 腳本**：`nuxt.config.ts` 的 `app.head.script` 與 `app.vue` 的 `useHead` 都載入了 `mcp.figma.com/.../capture.js`，兩處皆移除（`app.vue` 的 `<script setup>` 僅做此事，整段刪除）。build 輸出確認已無該腳本。對應 2026-12-25 已知問題，已解決
+- **驗證**：`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤
+- 同步更新 `Skills/product/query-action-library.md` 第四節（額度扣減規則）
+- **待 Kelly 驗收**：反問氣泡手機版畫面，確認後再 push
+
 ### AI 核心重構｜步驟 D：反問氣泡與推理總結（前端）
 - **`pages/query-result.vue`**：
   - `needs_clarification`：header 改顯示追問句，下方渲染 2～3 個 pill 快捷選項（`.qr-clarify`／`.qr-chip`），點擊以 `refined_query` 重新查詢；保底的本月總額資料在反問時不顯示

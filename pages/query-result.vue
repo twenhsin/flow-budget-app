@@ -742,7 +742,7 @@ const runQuery = async (q: string) => {
       body,
     })
     result.value = data
-    await incrementQuota()
+    if (isBillableQueryAction(data.action)) await incrementQuota()
     await refreshRemaining()
   }
   catch (e: unknown) {

@@ -20,7 +20,6 @@ export default defineNuxtConfig({
         { charset: 'utf-8' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover' },
       ],
-      script: [{ src: 'https://mcp.figma.com/mcp/html-to-design/capture.js', async: true }],
       link: [
         { rel: 'apple-touch-icon', href: '/icon/icon-192.png' },
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },

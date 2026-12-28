@@ -33,6 +33,14 @@ function isExpired(firstUsedAt: string | null): boolean {
   return diff > QUOTA_DAYS * 24 * 60 * 60 * 1000
 }
 
+/**
+ * 查詢是否扣額度：只有真正執行資料查詢或推理分析才扣
+ * 反問（needs_clarification）與超出範圍（out_of_scope）不扣（Skills/product/query-action-library.md 第四節）
+ */
+export function isBillableQueryAction(action?: string | null): boolean {
+  return action !== 'needs_clarification' && action !== 'out_of_scope'
+}
+
 // ── Main composable ───────────────────────────────────────────────────────────
 
 export function useQuota() {
