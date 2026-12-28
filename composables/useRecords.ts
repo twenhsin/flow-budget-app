@@ -40,7 +40,8 @@ export const useRecords = () => {
     return { name: name || text, amount, category: guessCategory(name) }
   }
 
-  const parseTextEntryAI = async (text: string): Promise<BudgetRecord> => {
+  /** AI 解析：一句話可拆成多筆（例如「衣服120舒壓200」、「菜市場45+120+60」），金額由後端程式計算 */
+  const parseTextEntryAI = async (text: string): Promise<BudgetRecord[]> => {
     const truncated = text.slice(0, 200)
     try {
       const userCategories = categories.value.map(c => c.name)
@@ -51,16 +52,22 @@ export const useRecords = () => {
             .sort((a, b) => b.created_at.localeCompare(a.created_at))
             .slice(0, 20)
             .map(r => ({ name: r.name, category: r.category }))
-      const data = await $fetch<{ name: string; amount: number; category: string }>('/api/parse-entry', {
+      const data = await $fetch<{
+        expenses?: { item: string; amount: number; category: string; date: string }[]
+        name: string
+        amount: number
+        category: string
+      }>('/api/parse-entry', {
         method: 'POST',
         body: { text: truncated, userCategories, recentRecords },
       })
-      return { name: data.name, amount: data.amount, category: data.category, aiCategory: data.category }
+      const list = data.expenses?.length ? data.expenses : [{ item: data.name, amount: data.amount, category: data.category }]
+      return list.map(e => ({ name: e.item, amount: e.amount, category: e.category, aiCategory: e.category }))
     }
     catch (e: unknown) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       if ((e as any)?.data?.message === 'off_topic') throw e
-      return parseTextEntry(text)
+      return [parseTextEntry(text)]
     }
   }
 

@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+/**
+ * 記帳解析：算式與多筆輸入的確定性測試（模擬 GPT，不呼叫 OpenAI）
+ * 驗證金額全由程式計算（含擋下 AI 心算）、多筆切分、每筆各自套用個人修正記憶、舊版欄位相容。
+ *
+ * 用法：TZ=UTC node --import ./scripts/eval/harness/register.mjs scripts/eval/parse-entry.test.mjs
+ */
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { mockClient, mockOpenAI } from './harness/mock-db.mjs'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const imp = p => import(pathToFileURL(path.join(ROOT, p)).href)
+const { evaluateExpression, toAmount, segmentEntries, isGroundedExpression, resolveEntries } = await imp('server/utils/entryMath.ts')
+const handler = (await imp('server/api/parse-entry.post.ts')).default
+
+const USER = 'u1'
+// 個人修正記憶：貓咪看診 → 寵物（AI 常誤判為醫療／其他）
+const corrections = [
+  { id: 'c1', user_id: USER, name: '貓咪看診', category: '寵物', is_user_corrected: true, corrected_at: '2026-12-20T00:00:00Z', created_at: '2026-12-20T00:00:00Z' },
+]
+
+async function parse(text, aiItems) {
+  mockOpenAI([{ items: aiItems }])
+  const log = console.log
+  console.log = () => {}
+  try {
+    return await handler({
+      body: { text, userCategories: [] },
+      client: mockClient({ expenses: corrections, categories: [{ user_id: USER, name: '寵物' }, { user_id: USER, name: '舒壓' }] }, { id: USER }),
+      user: { id: USER },
+    })
+  }
+  finally { console.log = log }
+}
+
+const tests = []
+const test = (name, fn) => tests.push({ name, fn })
+
+test('安全算式：加減乘除、先乘除後加減、括號、全形', () => {
+  assert.equal(evaluateExpression('45+120+60'), 225)
+  assert.equal(evaluateExpression('100-20*2'), 60)
+  assert.equal(evaluateExpression('(10+5)*2'), 30)
+  assert.equal(evaluateExpression('１２０＋８０'), 200)
+  assert.equal(evaluateExpression('3×4÷2'), 6)
+  assert.equal(evaluateExpression('1,200+300'), 1500)
+})
+
+test('安全算式：不合法輸入一律 null（不使用 eval）', () => {
+  for (const bad of ['10/0', '5+', '', 'abc', '2**3', 'alert(1)', '1+1;process.exit()']) assert.equal(evaluateExpression(bad), null, bad)
+})
+
+test('金額：四捨五入為整數，非正數無效', () => {
+  assert.equal(toAmount('100/3'), 33)
+  assert.equal(toAmount('50-80'), null)
+  assert.equal(toAmount('0'), null)
+})
+
+test('確定性切分：無空格多筆、算式、混合、分隔符、貨幣字', () => {
+  const names = t => segmentEntries(t).map(s => `${s.name}:${s.expr}`)
+  assert.deepEqual(names('衣服120舒壓200雞腿80牛奶90'), ['衣服:120', '舒壓:200', '雞腿:80', '牛奶:90'])
+  assert.deepEqual(names('菜市場45+120+60'), ['菜市場:45+120+60'])
+  assert.deepEqual(names('菜市場45+120 雞腿80'), ['菜市場:45+120', '雞腿:80'])
+  assert.deepEqual(names('衣服 120、舒壓 200\n雞腿 80'), ['衣服:120', '舒壓:200', '雞腿:80'])
+  assert.deepEqual(names('午餐100元'), ['午餐:100'])
+})
+
+test('算式來源驗證：AI 抄出的算式須在原文中，心算結果不採用', () => {
+  assert.equal(isGroundedExpression('45+120+60', '菜市場45 + 120 + 60'), true)
+  assert.equal(isGroundedExpression('225', '菜市場45+120+60'), false)
+})
+
+test('單筆算式：菜市場45+120+60 → 225', async () => {
+  const r = await parse('菜市場45+120+60', [{ name: '菜市場', amount_expr: '45+120+60', category: '餐飲' }])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount]), [['菜市場', 225]])
+})
+
+test('擋下 AI 心算：AI 回 225（且即使算錯回 230）→ 仍以原文算式計算', async () => {
+  for (const wrong of ['225', '230', 230]) {
+    const r = await parse('菜市場45+120+60', [{ name: '菜市場', amount_expr: wrong, category: '餐飲' }])
+    assert.equal(r.expenses[0].amount, 225, `AI 回 ${wrong}`)
+  }
+})
+
+test('無空格多筆：衣服120舒壓200雞腿80牛奶90 → 4 筆', async () => {
+  const r = await parse('衣服120舒壓200雞腿80牛奶90', [
+    { name: '衣服', amount_expr: '120', category: '其他' },
+    { name: '舒壓', amount_expr: '200', category: '舒壓' },
+    { name: '雞腿', amount_expr: '80', category: '餐飲' },
+    { name: '牛奶', amount_expr: '90', category: '飲料' },
+  ])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.category]), [['衣服', 120, '其他'], ['舒壓', 200, '舒壓'], ['雞腿', 80, '餐飲'], ['牛奶', 90, '飲料']])
+  assert.ok(r.expenses.every(e => /^\d{4}-\d{2}-\d{2}$/.test(e.date)))
+})
+
+test('算式＋多筆混合：菜市場45+120 雞腿80 → 165、80', async () => {
+  const r = await parse('菜市場45+120 雞腿80', [
+    { name: '菜市場', amount_expr: '45+120', category: '餐飲' },
+    { name: '雞腿', amount_expr: '80', category: '餐飲' },
+  ])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount]), [['菜市場', 165], ['雞腿', 80]])
+})
+
+test('個人記憶鎖定：多筆中的「貓咪看診」AI 判其他 → Exact Match 改為寵物，其他筆不受影響', async () => {
+  const r = await parse('貓咪看診800雞腿80', [
+    { name: '貓咪看診', amount_expr: '800', category: '其他' },
+    { name: '雞腿', amount_expr: '80', category: '餐飲' },
+  ])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.category]), [['貓咪看診', '寵物'], ['雞腿', '餐飲']])
+  const prompt = mockOpenAI.requests[0].messages[0].content
+  assert.ok(prompt.includes('「貓咪看診」 → 寵物'), '修正記憶需進入 prompt（Few-Shot）')
+  assert.ok(prompt.includes('不要自己計算'), 'prompt 需要求 AI 不得心算')
+})
+
+test('品項名稱含數字：7-11咖啡50 → 名稱保留 7-11、金額 50', async () => {
+  const r = await parse('7-11咖啡50', [{ name: '7-11咖啡', amount_expr: '50', category: '飲料' }])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount]), [['7-11咖啡', 50]])
+})
+
+test('AI 類別不在清單內 → 其他；AI 沒給品項 → 退回確定性切分', async () => {
+  const bad = await parse('雞腿80', [{ name: '雞腿', amount_expr: '80', category: '炸物' }])
+  assert.equal(bad.expenses[0].category, '其他')
+  const empty = await parse('衣服120舒壓200', [])
+  assert.deepEqual(empty.expenses.map(e => [e.item, e.amount]), [['衣服', 120], ['舒壓', 200]])
+})
+
+test('舊版欄位相容：保留第一筆的 name／amount／category', async () => {
+  const r = await parse('衣服120舒壓200', [{ name: '衣服', amount_expr: '120', category: '其他' }, { name: '舒壓', amount_expr: '200', category: '舒壓' }])
+  assert.deepEqual([r.name, r.amount, r.category], ['衣服', 120, '其他'])
+})
+
+test('resolveEntries：AI 漏抄算式時，依品項名稱對回確定性切分', () => {
+  const out = resolveEntries([{ name: '菜市場', amount_expr: '', category: '餐飲' }, { name: '雞腿', category: '餐飲' }], '菜市場45+120 雞腿80', ['餐飲'])
+  assert.deepEqual(out.map(e => [e.name, e.amount, e.amountSource]), [['菜市場', 165, 'segment'], ['雞腿', 80, 'segment']])
+})
+
+let fail = 0
+for (const t of tests) {
+  try { await t.fn(); console.log(`✅ ${t.name}`) }
+  catch (e) { fail++; console.log(`❌ ${t.name}\n   ${e.message}`) }
+}
+console.log(`\n${tests.length - fail}/${tests.length} 通過`)
+process.exitCode = fail ? 1 : 0

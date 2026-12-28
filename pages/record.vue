@@ -126,7 +126,7 @@ const { isListening, interimTranscript, startVoice, stopVoice, toggleVoice } = u
       return
     }
     try {
-      addRecord(await parseTextEntryAI(text))
+      for (const r of await parseTextEntryAI(text)) addRecord(r)
       await incrementQuota()
       await refreshRemaining()
     }
@@ -158,7 +158,7 @@ const handleTextEnter = async (e: KeyboardEvent) => {
   }
   input.value = ''
   try {
-    addRecord(await parseTextEntryAI(val))
+    for (const r of await parseTextEntryAI(val)) addRecord(r)
     await incrementQuota()
     await refreshRemaining()
   }
@@ -188,7 +188,7 @@ const handleTextAdd = async () => {
   input.value = ''
   input.focus()
   try {
-    addRecord(await parseTextEntryAI(val))
+    for (const r of await parseTextEntryAI(val)) addRecord(r)
     await incrementQuota()
     await refreshRemaining()
   }

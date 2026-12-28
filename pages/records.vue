@@ -287,17 +287,19 @@ const deleteRecord = async () => {
 const textInput = ref<HTMLInputElement | null>(null)
 const parseError = ref('')
 
-const saveNewRecord = async (record: BudgetRecord): Promise<string[]> => {
+// 一句話可解析成多筆，整批寫入
+const saveNewRecord = async (input: BudgetRecord | BudgetRecord[]): Promise<string[]> => {
+  const records = Array.isArray(input) ? input : [input]
   isSaving.value = true
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (supabase as any).from('expenses').insert([{
+  const { data } = await (supabase as any).from('expenses').insert(records.map(record => ({
     name: record.name,
     amount: record.amount,
     category: record.category,
     input_method: 'text',
     user_id: user.value?.id ?? null,
     ai_category: record.aiCategory ?? null,
-  }]).select('id')
+  }))).select('id')
   isSaving.value = false
   await fetchRecords()
   return (data ?? []).map((r: { id: string }) => r.id)

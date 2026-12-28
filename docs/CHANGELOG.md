@@ -2,6 +2,17 @@
 
 ## 2026-12-29
 
+### 記帳輸入升級：算式自動計算＋單句多筆
+- **新增 `server/utils/entryMath.ts`**：安全算式解析（`+ - * /`、括號、全形、千分位；不使用 `eval`）、確定性多筆切分 `segmentEntries()`、算式原文驗證 `isGroundedExpression()`、AI 結果轉最終紀錄 `resolveEntries()`
+- **`server/api/parse-entry.post.ts`**：回傳 `{ expenses: [{ item, amount, category, date }] }`，另保留第一筆 `name`／`amount`／`category`（舊版前端相容）；金額全由程式依 AI 抄出的原文算式計算，AI 心算或算錯的結果會被擋下並改用確定性切分；每一筆各自套用 Exact Match 修正記憶；改用 `temperature: 0`＋JSON mode
+- **`promptBuilder.ts` `buildParsePrompt()`**：改為多筆輸出，要求原封不動抄出 `amount_expr`、不得自行計算
+- **前端**：`useRecords.parseTextEntryAI()` 改回傳陣列；首頁（→ 確認頁 `pages/record.vue`）與確認頁內輸入逐筆加入「當前紀錄」，按 ✓ 一次整批寫入；紀錄頁 `pages/records.vue` 的 `saveNewRecord()` 整批寫入並對所有新紀錄觸發紅點提示。單筆刪除沿用 EditSheet 既有的刪除鈕，未新增 UI
+- **額度**：整批解析只扣 1 次。**順帶修正：首頁記帳原本完全不扣額度**（確認頁與紀錄頁都會扣），現已補上
+- **測試**：新增 `scripts/eval/parse-entry.test.mjs`（模擬 GPT，14 項：算式、不合法輸入、切分、擋下心算、多筆、混合、個人記憶、名稱含數字、相容欄位）與 `parse-entry.eval.mjs`（真實 OpenAI，10 題，連續三輪 10/10）
+- **檢查**：寫死值掃描違規數不變；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤；查帳相關測試（路由 24/24、推理確定性 26/26、等價 0 不一致）無退步
+- **已知限制**：API 失敗時的前端本地備援（`parseTextEntry`）仍只解析單筆；回傳的 `date` 固定為今天，尚未支援「昨天 午餐100」這類日期；拍照辨識（`analyze-receipt`）未納入
+- **待 Kelly 目視驗收**：確認頁多筆清單顯示、紀錄頁整批寫入後的當日／當月加總與紅點
+
 ### 修復：否定詞＋真實類別被當成正向篩選（線上回報）
 - **症狀**：「撇除舒壓，額外消費多少錢」回覆的是舒壓的總金額
 - **根因**：路由的篩選條件沒有正反之分。AI 有判斷為推理模式，但仍把「舒壓」列成一般 filter；推理模組照 filter 只保留舒壓紀錄再分析，結果變成舒壓的金額（同類問句如「除了舒壓以外這個月花多少」也會中）

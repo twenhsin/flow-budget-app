@@ -153,7 +153,9 @@ const handleSubmit = async () => {
     inputValue.value = ''
     clearRecords()
     try {
-      addRecord(await parseTextEntryAI(val))
+      for (const r of await parseTextEntryAI(val)) addRecord(r)
+      // 整批解析只扣 1 次額度（與 record.vue／records.vue 一致；原本首頁記帳漏扣）
+      await incrementQuota()
     }
     catch (e: unknown) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

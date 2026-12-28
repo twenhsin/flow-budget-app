@@ -84,7 +84,15 @@ AI 在未看過使用者真實帳本前，只會用通用常識盲猜。每次�
 [輸出格式規範]
 回傳純 JSON，包含 items 陣列（name, amount, category, date, confidence）。
 ```
-> **現行實作（第一階段）**：輸出格式暫維持 `{"name", "amount", "category"}` 單筆，避免牽動前端接收結構；`items[]`／`date`／`confidence` 留待後續階段。AI 回傳不在可用類別清單內的類別時，後端改填「其他」。
+> **現行實作（2026-12-29 起）**：AI 輸出 `{"items": [{"name", "amount_expr", "category"}]}`；API 回傳 `{ expenses: [{ item, amount, category, date }] }`（單筆即長度 1 的陣列），另保留第一筆的 `name`／`amount`／`category` 供舊版前端（PWA 快取）相容。`confidence` 尚未實作；`date` 目前固定為今天（台灣時區），前端寫入仍以伺服器時間為準。AI 回傳不在可用類別清單內的類別時，後端改填「其他」。
+
+### A-1. 算式與多筆輸入（`server/utils/entryMath.ts`）
+- **一句話可拆成多筆**：「衣服120舒壓200雞腿80牛奶90」→ 4 筆（有無空格、頓號、換行皆可）；上限 20 筆。
+- **金額嚴禁 AI 心算**：AI 只能把該筆的金額或算式**原封不動從輸入抄出**（`amount_expr`，例如 `"45+120+60"`），金額由 `toAmount()` 以安全遞迴下降解析器計算（支援 `+ - * /`、括號、全形與 `× ÷`、千分位逗號；不使用 `eval`；四捨五入為整數，非正數視為無效）。
+- **來源驗證**：`amount_expr` 必須出現在原文中（`isGroundedExpression()`）才採用；AI 若自行算出 `225` 或算錯，因原文找不到而被擋下，改用確定性切分 `segmentEntries()` 中同名品項的算式。AI 完全沒回傳品項時，退回確定性切分結果。
+- **品項名稱含數字**（如「7-11咖啡」）時確定性切分會失準，因此切分只作為備援與校驗，品項邊界以 AI 為主。
+- **每一筆各自套用個人修正記憶**：Few-Shot 範例照常進入 prompt，拆出的每一筆再各自走 `findExactCorrection()`，完全相同的品項直接套用使用者修正過的類別。
+- **額度**：一句話無論拆出幾筆，整批解析只扣 1 次額度（首頁、確認頁、紀錄頁三個入口一致）。
 
 ### B. 查帳意圖路由模式（`query-expenses.post.ts` 第一階段）
 ```text
@@ -116,5 +124,6 @@ AI 在未看過使用者真實帳本前，只會用通用常識盲猜。每次�
 
 ## 修訂紀錄（Revision Log）
 - **2026-12-26**：建立初版 `Skills/product/ai-prompt-builder.md`，確立從 Supabase 動態注入可用類別、手動修正習慣（解決標籤不記憶問題）與高頻消費詞彙的 System Prompt 組裝標準。
+- **2026-12-29**：記帳解析支援算式自動計算與單句多筆輸入：新增第三節 A-1（`entryMath.ts` 安全算式、`amount_expr` 原文驗證、確定性切分備援、逐筆套用修正記憶、整批扣 1 次額度）；API 改回傳 `expenses[]` 並保留舊欄位相容。
 - **2026-12-28**：查帳路由接入（`buildQueryRouterPrompt()`、`server/utils/queryRouter.ts`）：帶入可用類別＋90 天 Top 50；訪客的 Top 50 由前端傳入的 localStorage 紀錄以 `getGuestFrequentItems()` 計算。路由請求改用 `temperature: 0` 與 JSON mode。
 - **2026-12-26**：第一階段實作落地（`server/utils/promptBuilder.ts`、`parse-entry.post.ts` 接入）。新增 `ai_category`／`corrected_at` 欄位定義、兩個修正寫入點、Exact Match 優先攔截與訪客補位規則；修正第二節第 2 點 SQL（DISTINCT＋ORDER BY 在 Postgres 不合法）改為 JS 端「同品項取最新」去重；註明輸出格式第一階段維持單筆。

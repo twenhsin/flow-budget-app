@@ -6,7 +6,15 @@ import {
   getUserContext,
   type ItemCategory,
 } from '../utils/promptBuilder'
+import { resolveEntries, type AiEntry } from '../utils/entryMath'
+import { getTwCalendar } from '../utils/queryDates'
 
+/**
+ * 記帳解析（規格：Skills/product/ai-prompt-builder.md 第三節 A）
+ * 一句話可拆成多筆；AI 負責拆解品項與分類並抄出算式，金額由 entryMath 計算，
+ * 每一筆各自套用個人修正記憶（Exact Match 優先）。
+ * 回傳 { expenses: [...] }，另保留第一筆的 name/amount/category 供舊版前端（PWA 快取）相容。
+ */
 export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig()
   const apiKey = config.openaiApiKey || process.env.OPENAI_API_KEY || ''
@@ -38,7 +46,9 @@ export default defineEventHandler(async (event) => {
       { role: 'system', content: buildParsePrompt({ availableCategories, corrections, history }) },
       { role: 'user', content: `輸入：「${text}」` },
     ],
-    max_tokens: 120,
+    temperature: 0,
+    response_format: { type: 'json_object' },
+    max_tokens: 800,
   }
 
   let res: Response
@@ -85,16 +95,26 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 422, message: 'off_topic' })
   }
 
-  const name: string = parsed.name ?? text
-  // Exact Match 優先：品項與使用者修正紀錄完全相同時，直接套用修正過的類別（不信任 AI 這次的判斷）
-  const exactCategory = findExactCorrection(name, corrections)
-  const aiCategory: string = availableCategories.includes(parsed.category) ? parsed.category : '其他'
-  const result = {
-    name,
-    amount: typeof parsed.amount === 'number' ? parsed.amount : 0,
-    category: exactCategory ?? aiCategory,
+  // 相容單筆格式（{name, amount, category}）的回應
+  const aiItems: AiEntry[] = Array.isArray(parsed.items)
+    ? parsed.items
+    : parsed.name ? [{ name: parsed.name, amount_expr: String(parsed.amount ?? ''), category: parsed.category }] : []
+
+  const today = getTwCalendar().today
+  const expenses = resolveEntries(aiItems, text, availableCategories).map((e) => {
+    // Exact Match 優先：每一筆各自比對修正紀錄，完全相同時直接套用（不信任 AI 這次的判斷）
+    const exactCategory = findExactCorrection(e.name, corrections)
+    if (exactCategory) console.log(`[parse-entry] Exact Match 套用修正：「${e.name}」→ ${exactCategory}（AI 原判 ${e.aiCategory}）`)
+    if (e.amountSource !== 'ai_expr') console.log(`[parse-entry] 「${e.name}」金額來源：${e.amountSource}`)
+    return { item: e.name, amount: e.amount, category: exactCategory ?? e.aiCategory, date: today }
+  })
+
+  if (!expenses.length) {
+    throw createError({ statusCode: 422, message: 'off_topic' })
   }
-  if (exactCategory) console.log(`[parse-entry] Exact Match 套用修正：「${name}」→ ${exactCategory}（AI 原判 ${aiCategory}）`)
-  console.log('[parse-entry] 回傳前端:', result)
+
+  const first = expenses[0]
+  const result = { expenses, name: first.item, amount: first.amount, category: first.category }
+  console.log('[parse-entry] 回傳前端:', JSON.stringify(expenses))
   return result
 })
