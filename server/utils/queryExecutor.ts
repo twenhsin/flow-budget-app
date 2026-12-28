@@ -28,6 +28,8 @@ export interface QueryPlan {
   dateTo: string // YYYY-MM-DD（不含）
   compareFrom?: string // YYYY-MM-DD（含）
   compareToDate?: string // YYYY-MM-DD（不含）
+  /** 反向篩選（撇除／扣掉／不算…）：符合任一條件的紀錄在所有計算前先移除 */
+  excludeItems?: QueryFilter[]
 }
 
 /** 取出 [from, toExclusive) 範圍內的紀錄，依 created_at 由新到舊 */
@@ -191,8 +193,15 @@ const keywordStat = (q: QueryFilter, allInRange: ExpenseRow[], grandTotal: numbe
 
 // ─── 主流程 ───────────────────────────────────────────────────────────────────
 
-export async function executeQuery(plan: QueryPlan, getRows: RowSource) {
+/** 套用反向篩選後的資料來源 */
+export const withoutExcluded = (getRows: RowSource, excludeItems: QueryFilter[] = []): RowSource =>
+  excludeItems.length
+    ? async (from, to) => (await getRows(from, to)).filter(r => !excludeItems.some(q => matchesFilter(r, q)))
+    : getRows
+
+export async function executeQuery(plan: QueryPlan, sourceRows: RowSource) {
   const { queryType, queryItems, topN, dateFrom, dateTo, compareFrom, compareToDate } = plan
+  const getRows = withoutExcluded(sourceRows, plan.excludeItems)
   const isAnalysisType = queryType.startsWith('analysis_')
 
   // Range type for analysis_full trend data

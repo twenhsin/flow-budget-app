@@ -28,6 +28,10 @@ const raw = [
   ['Uber', 230, '交通', '2026-11-08T15:00:00Z'],
   ['房租', 17999, '居住', '2026-11-01T02:00:00Z'],
   ['雞排', 75, '點心', '2026-10-30T11:00:00Z'],
+  // 自訂類別「舒壓」（測試否定詞＋真實類別名：撇除舒壓…）。附加於尾端，前面的 id 維持不變
+  ['SPA 舒壓按摩', 2200, '舒壓', '2026-12-21T09:00:00Z'],
+  ['精油', 650, '舒壓', '2026-12-17T12:00:00Z'],
+  ['精油', 600, '舒壓', '2026-11-22T12:00:00Z'],
 ]
 
 export const expenses = raw.map(([name, amount, category, created_at], i) => ({
@@ -43,5 +47,6 @@ expenses.push({ id: 'x01', user_id: 'other', name: '池上便當', amount: 99999
 
 /** 訪客 localStorage 形狀（無 user_id），依時間由新到舊 */
 export const guestExpenses = expenses.filter(e => e.user_id === USER_ID).map(({ user_id, ...r }) => r)
+  .sort((a, b) => b.created_at.localeCompare(a.created_at))
 
-export const customCategories = ['寵物', '學習', '3C']
+export const customCategories = ['寵物', '學習', '3C', '舒壓']

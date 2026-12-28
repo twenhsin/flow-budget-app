@@ -25,7 +25,7 @@ export interface RouterOutput {
   time: TimePreset
   dateFrom?: string
   dateTo?: string
-  filters: { type: 'category' | 'keyword'; value: string; matchedItems: string[] }[]
+  filters: { type: 'category' | 'keyword'; value: string; matchedItems: string[]; negate: boolean }[]
   view: string
   n: number | null
   title: string
@@ -85,7 +85,7 @@ export async function routeQuery(opts: {
     throw createError({ statusCode: 502, message: '無法解析 GPT 回應' })
   }
 
-  return normalizeRouterOutput(parsed, availableCategories, frequentItems)
+  return applyNegationGuard(normalizeRouterOutput(parsed, availableCategories, frequentItems), question, availableCategories, frequentItems)
 }
 
 /** 驗證 GPT 輸出：未知值退回安全預設、類別必須存在、matchedItems 必須來自真實帳本 */
@@ -98,13 +98,18 @@ export function normalizeRouterOutput(p: any, availableCategories: string[], fre
 
   const filters: RouterOutput['filters'] = (Array.isArray(p?.filters) ? p.filters : [])
     .filter((f: { value?: unknown }) => typeof f?.value === 'string' && f.value.trim())
-    .map((f: { type?: string; value: string; matchedItems?: unknown }) => {
+    .map((f: { type?: string; value: string; matchedItems?: unknown; negate?: unknown }) => {
+      const negate = f.negate === true
       // 類別不存在時降級為品項關鍵字，避免查無資料
-      if (f.type === 'category' && cats.has(f.value)) return { type: 'category' as const, value: f.value, matchedItems: [] }
+      if (f.type === 'category' && cats.has(f.value)) return { type: 'category' as const, value: f.value, matchedItems: [], negate }
       const matched = (Array.isArray(f.matchedItems) ? f.matchedItems : [])
         .filter((m): m is string => typeof m === 'string' && knownNames.some(n => n.toLowerCase().includes(m.toLowerCase())))
-      return { type: 'keyword' as const, value: f.value, matchedItems: [...new Set(matched)] }
+      return { type: 'keyword' as const, value: f.value, matchedItems: [...new Set(matched)], negate }
     })
+    // 排除條件必須是真實存在的東西（類別、或帳本裡有的品項）；
+    // 「額外消費」「非固定支出」這類主觀詞比對不到任何品項，不能當排除條件，交給推理模式判斷
+    .filter((f: RouterOutput['filters'][number]) => !f.negate || f.type === 'category' || f.matchedItems.length > 0
+      || knownNames.some(n => n.toLowerCase().includes(f.value.toLowerCase())))
 
   const clar = p?.clarification
   const clarification: Clarification | null = clar && typeof clar.question === 'string' && Array.isArray(clar.options)
@@ -130,13 +135,70 @@ export function normalizeRouterOutput(p: any, availableCategories: string[], fre
   }
 }
 
+// 否定詞：其後緊接的篩選詞一律視為「排除」（撇除舒壓、扣掉房租、不算交通、除了舒壓以外）
+const NEGATION_RE = /(撇除|扣除|扣掉|不算|不含|不包含|不計|排除|去掉|除去|除了)/g
+const NEGATION_REACH = 6 // 否定詞與篩選詞之間最多相隔幾個字（容許「扣掉每個月的房租」這類修飾）
+const SCOPE_END_RE = /[，,。.；;！!？?\s]|以外|之外/
+
+// 主觀詞：需要逐筆判斷才能回答（有這些詞才需要推理模式）
+const SUBJECTIVE_RE = /(額外|不必要|非必要|沒必要|異常|非固定|固定支出|衝動|浪費|多餘|奢侈|非常規|常規|不該)/
+
+/**
+ * 程式保險：不完全依賴 AI 標記 negate。
+ * 1. 否定詞後方 6 字內出現的篩選詞強制改為排除
+ * 2. 否定詞後方緊接真實類別或常買品項、但 AI 漏列時，自動補一個排除條件
+ * 3. 有排除條件但沒有主觀詞（例如「撇除舒壓本月花多少」）→ 程式可直接計算，改走 structured_query
+ */
+export function applyNegationGuard(r: RouterOutput, question: string, availableCategories: string[] = [], frequentItems: ItemCategory[] = []): RouterOutput {
+  // 否定範圍：否定詞之後到第一個標點或「以外／之外」為止，且最多 6 字（「撇除舒壓，額外消費」只否定舒壓）
+  const scopes: { start: number; end: number }[] = []
+  for (const m of question.matchAll(NEGATION_RE)) {
+    const start = m.index! + m[0].length
+    const rest = question.slice(start)
+    const stop = rest.search(SCOPE_END_RE)
+    scopes.push({ start, end: start + Math.min(stop === -1 ? rest.length : stop, NEGATION_REACH + 4) })
+  }
+  if (!scopes.length || r.action === 'out_of_scope' || r.action === 'needs_clarification') return r
+
+  const q = question.toLowerCase()
+  // 篩選詞須在否定範圍內開始，且與否定詞相隔不超過 6 字
+  const afterNegation = (at: number) => at >= 0 && scopes.some(({ start, end }) => at >= start && at < end && at - start <= NEGATION_REACH)
+
+  const filters = r.filters.map(f => (!f.negate && afterNegation(q.indexOf(f.value.toLowerCase()))) ? { ...f, negate: true } : f)
+
+  // AI 漏列：類別優先、長詞優先比對（避免「交通」誤中「交通費」以外的詞）
+  const listed = new Set(filters.map(f => f.value.toLowerCase()))
+  const candidates = [
+    ...availableCategories.map(value => ({ type: 'category' as const, value })),
+    ...frequentItems.map(i => ({ type: 'keyword' as const, value: i.name })),
+  ].sort((a, b) => b.value.length - a.value.length)
+  for (const c of candidates) {
+    const v = c.value.toLowerCase()
+    if (!v || listed.has(v) || !afterNegation(q.indexOf(v))) continue
+    // 已被更長的詞涵蓋（例如已列「泰式按摩」就不再補「按摩」）
+    if ([...listed].some(l => l.includes(v))) continue
+    filters.push({ type: c.type, value: c.value, matchedItems: [], negate: true })
+    listed.add(v)
+  }
+
+  const hasExclude = filters.some(f => f.negate)
+  // 判斷主觀詞前先移除已被排除的詞（使用者若真有「額外消費」類別，「撇除額外消費」應精準扣除該類別）
+  const rest = filters.filter(f => f.negate).reduce((s, f) => s.split(f.value.toLowerCase()).join(' '), q)
+  const action: QueryAction = (r.action === 'reasoning_analysis' && hasExclude && !SUBJECTIVE_RE.test(rest)) ? 'structured_query' : r.action
+  const view = (action !== r.action && r.view === 'list') ? 'total' : r.view
+  return { ...r, action, view, filters }
+}
+
 /** 路由結果 → 計算計畫與標題資訊（日期全部由 server 換算） */
 export function routerToPlan(r: RouterOutput, cal: TwCalendar) {
   const range = resolveTimeRange(r.time, cal, { dateFrom: r.dateFrom, dateTo: r.dateTo })
 
-  const queryItems: QueryFilter[] = r.filters.map(f => f.type === 'category'
+  const toQuery = (f: RouterOutput['filters'][number]): QueryFilter => f.type === 'category'
     ? { type: 'category', value: f.value }
-    : { type: 'nameKeyword', value: f.value, expandedKeywords: [...new Set([f.value, ...f.matchedItems])] })
+    : { type: 'nameKeyword', value: f.value, expandedKeywords: [...new Set([f.value, ...f.matchedItems])] }
+  // 正向篩選決定「看什麼」，反向篩選（negate）在所有計算前先移除
+  const queryItems: QueryFilter[] = r.filters.filter(f => !f.negate).map(toQuery)
+  const excludeItems: QueryFilter[] = r.filters.filter(f => f.negate).map(toQuery)
 
   // 佔比與綜合分析需要篩選對象，缺少時退回總額
   let view = r.view
@@ -157,6 +219,7 @@ export function routerToPlan(r: RouterOutput, cal: TwCalendar) {
     dateFrom: range.dateFrom,
     dateTo: dateTo.toISOString().slice(0, 10),
     ...(needsCompare && { compareFrom: range.compareFrom, compareToDate: compareTo.toISOString().slice(0, 10) }),
+    ...(excludeItems.length > 0 && { excludeItems }),
   }
 
   return {

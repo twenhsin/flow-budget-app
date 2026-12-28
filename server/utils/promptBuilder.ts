@@ -235,6 +235,7 @@ ${items}
 - structured_query：可以用「時間＋類別或品項＋呈現方式」直接計算的問題。只有一個品項詞（例如「咖啡」）也屬於這類，直接查本月。
 - reasoning_analysis：必須逐筆判斷哪些消費符合主觀定義才能回答（例如額外消費、不必要開銷、異常花費、非固定支出、衝動購物），或要求對消費習慣給出觀察建議。若該主觀詞剛好是使用者現有類別名稱，改用 structured_query。
   注意：跨期比較、增減幅度、排行、佔比、最高最低這些都能由系統直接計算，屬於 structured_query，不是 reasoning_analysis。
+  排除特定類別或品項後的金額（例如「撇除舒壓本月花多少」）也能直接計算，屬於 structured_query；只有排除後還要判斷主觀定義（例如「撇除舒壓，額外消費多少」）才是 reasoning_analysis，此時被排除的詞仍要列在 filters 並標 negate。
 - needs_clarification：只在問句指代不明（例如「那個」「那筆」「上次那個」）而無法判斷查詢對象時使用。不要因為問句簡短就反問。
 - out_of_scope：與個人消費、記帳、財務統計無關。
 
@@ -247,9 +248,10 @@ ${items}
 
 [步驟 3｜篩選條件 filters]
 - 詞彙與使用者現有類別同名，或明顯是指整個類別（例如「交通費」→交通）：{"type":"category","value":"類別名稱"}
-- 其他具體品項詞：{"type":"keyword","value":"使用者原詞","matchedItems":[...]}，matchedItems 從「使用者近期常買品項」挑出屬於這個詞的品項名稱（例如「咖啡」→星巴克拿鐵、路易莎美式），沒有就給 []。不可編造清單以外的品項
+- 其他具體品項詞：{"type":"keyword","value":"使用者原詞","matchedItems":[...]}（排除時加 "negate":true），matchedItems 從「使用者近期常買品項」挑出屬於這個詞的品項名稱（例如「咖啡」→星巴克拿鐵、路易莎美式），沒有就給 []。不可編造清單以外的品項
 - 使用者提到的每個詞都要各自列一個，詞之間沒有標點也要拆開；沒有特定對象時給 []
 - 「3C」這類類別名稱中的數字不是數量
+- **排除語意**：詞彙前面有否定詞（撇除、扣除、扣掉、不算、不含、排除、去掉、除了…以外）時，該 filter 加上 "negate": true，代表「把它拿掉」而不是「只看它」。例如「撇除舒壓本月花多少」→ {"type":"category","value":"舒壓","negate":true}。negate 只用於使用者現有類別或帳本裡的具體品項；「額外消費」「非固定支出」「不必要開銷」這類主觀詞不是 filter，不要列入（交給 reasoning_analysis 判斷）
 
 [步驟 4｜呈現版型 view]（依使用者想看的結果選一個）
 - total：想知道總共花多少
@@ -289,8 +291,10 @@ export function buildReasoningPrompt(opts: {
   currentLines: string[]
   previousLines: string[]
   truncated: boolean
+  /** 已依使用者否定詞先行移除的類別／品項 */
+  preExcludedLabels?: string[]
 }): string {
-  const { currentLabel, previousLabel, currentLines, previousLines, truncated } = opts
+  const { currentLabel, previousLabel, currentLines, previousLines, truncated, preExcludedLabels = [] } = opts
   return `${SYSTEM_GUARD}
 
 [角色與任務]
@@ -305,7 +309,7 @@ export function buildReasoningPrompt(opts: {
 - 非常規通常是：前期沒有出現、低頻率、或金額明顯高於該使用者日常水準的一次性支出
 - 依使用者問句的字面定義判斷（「額外」「不必要」「異常」「非固定」意思不同），不確定的不要選
 - 只能選本期明細的代號（T 開頭），前期代號（P 開頭）不可選
-
+${preExcludedLabels.length ? `- 使用者要求排除的「${preExcludedLabels.join('、')}」已由系統從明細中移除；判斷 mode 時不要再因為這個排除詞選 exclude，只看剩下的問題（例如「撇除舒壓，額外消費多少錢」→ 剩下「額外消費多少錢」→ include）\n` : ''}
 [本期明細｜${currentLabel}｜代號 | 日期 | 品項 | 類別 | 金額]
 ${currentLines.length ? currentLines.join('\n') : '（無）'}${truncated ? '\n（本期筆數較多，僅列出最近的部分）' : ''}
 

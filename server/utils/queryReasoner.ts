@@ -22,7 +22,13 @@ export interface ReasoningResult {
   total: number
   picked: { id: string; reason: string }[]
   summaryText: string
-  meta: { analyzed: number; totalInPeriod: number; truncated: boolean }
+  meta: {
+    analyzed: number
+    totalInPeriod: number
+    truncated: boolean
+    /** 推理前先依否定詞排除的紀錄（本期） */
+    preExcluded: { labels: string[]; count: number; amount: number }
+  }
 }
 
 const fmtAmount = (n: number) => `$${n.toLocaleString('en-US')}`
@@ -46,25 +52,55 @@ export function allocateLines(currentCount: number, previousCount: number, limit
   return { cur, prev }
 }
 
+const NEGATION_PHRASE = '(撇除|扣除|扣掉|不算|不含|不包含|不計|排除|去掉|除去|除了)'
+const escapeRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * 推理的使用者訊息：已由系統先行排除的部分（「撇除舒壓，」）從問題中移除，
+ * 避免 AI 看到「撇除」就把 mode 判成 exclude（使用者真正要問的是排除後的「額外消費多少錢」）
+ */
+export function reasoningUserMessage(question: string, preExcludedLabels: string[]): string {
+  if (!preExcludedLabels.length) return `使用者問題：${question}`
+  let rest = question
+  for (const label of preExcludedLabels) {
+    rest = rest.replace(new RegExp(`${NEGATION_PHRASE}[^，,。；;！!？?]{0,6}?${escapeRe(label)}(以外|之外)?[，,、\\s]*`, 'g'), '')
+  }
+  rest = rest.trim() || question
+  return `使用者問題：${question}\n（「${preExcludedLabels.join('、')}」已由系統排除。請只針對剩下的消費，依這個問題判斷 mode 與挑選：${rest}）`
+}
+
 export async function runReasoning(opts: {
   question: string
   apiKey: string
   range: TimeRange
   filters: QueryFilter[]
+  /** 否定詞指定的排除條件（撇除舒壓…），在交給 AI 前先移除 */
+  excludeFilters?: QueryFilter[]
   getRows: RowSource
 }): Promise<ReasoningResult> {
-  const { question, apiKey, range, filters, getRows } = opts
-  const applyFilters = (rows: ExpenseRow[]) => filters.length ? rows.filter(r => filters.some(f => matchesFilter(r, f))) : rows
+  const { question, apiKey, range, filters, excludeFilters = [], getRows } = opts
+  const isExcluded = (r: ExpenseRow) => excludeFilters.some(f => matchesFilter(r, f))
+  const applyFilters = (rows: ExpenseRow[]) => rows
+    .filter(r => !isExcluded(r))
+    .filter(r => !filters.length || filters.some(f => matchesFilter(r, f)))
 
   // RowSource 為 [from, toExclusive)，依 created_at 由新到舊
-  const [currentAll, previousAll] = await Promise.all([
-    getRows(range.dateFrom, addDays(range.dateTo, 1)).then(applyFilters),
-    getRows(range.compareFrom, addDays(range.compareTo, 1)).then(applyFilters),
+  const [currentRaw, previousRaw] = await Promise.all([
+    getRows(range.dateFrom, addDays(range.dateTo, 1)),
+    getRows(range.compareFrom, addDays(range.compareTo, 1)),
   ])
+  const currentAll = applyFilters(currentRaw)
+  const previousAll = applyFilters(previousRaw)
+
+  const preExcludedRows = currentRaw.filter(isExcluded)
+  const preExcluded = { labels: excludeFilters.map(f => f.value), count: preExcludedRows.length, amount: sum(preExcludedRows) }
+  const preNote = excludeFilters.length
+    ? `已先排除${preExcluded.labels.join('、')}（${preExcluded.count} 筆，${fmtAmount(preExcluded.amount)}）。`
+    : ''
 
   const totalInPeriod = sum(currentAll)
   if (currentAll.length === 0) {
-    return { mode: 'include', rows: [], total: 0, picked: [], summaryText: `${range.currentLabel}沒有可分析的消費紀錄。`, meta: { analyzed: 0, totalInPeriod: 0, truncated: false } }
+    return { mode: 'include', rows: [], total: 0, picked: [], summaryText: `${preNote}${range.currentLabel}沒有可分析的消費紀錄。`, meta: { analyzed: 0, totalInPeriod: 0, truncated: false, preExcluded } }
   }
 
   const { cur, prev } = allocateLines(currentAll.length, previousAll.length)
@@ -79,6 +115,7 @@ export async function runReasoning(opts: {
     currentLines: current.map((r, i) => toLine(`T${i + 1}`, r)),
     previousLines: previous.map((r, i) => toLine(`P${i + 1}`, r)),
     truncated,
+    preExcludedLabels: preExcluded.labels,
   })
 
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -91,7 +128,7 @@ export async function runReasoning(opts: {
       max_tokens: 1200,
       messages: [
         { role: 'system', content: prompt },
-        { role: 'user', content: `使用者問題：${question}` },
+        { role: 'user', content: reasoningUserMessage(question, preExcluded.labels) },
       ],
     }),
   })
@@ -122,7 +159,7 @@ export async function runReasoning(opts: {
   const list = picked.slice(0, 5).map(p => `${p.row.name}（${fmtAmount(p.row.amount)}）`).join('、') + (picked.length > 5 ? ` 等 ${picked.length} 筆` : '')
   const facts = mode === 'include'
     ? (picked.length ? `找到 ${picked.length} 筆，共 ${fmtAmount(pickedTotal)}：${list}` : '沒有找到符合條件的消費')
-    : (picked.length ? `已為您排除：${list}，其餘消費共 ${fmtAmount(total)}` : `沒有需要排除的消費，${range.currentLabel}共 ${fmtAmount(total)}`)
+    : (picked.length ? `已為您排除：${list}，其餘消費共 ${fmtAmount(total)}` : `沒有需要排除的消費，${excludeFilters.length ? '其餘' : range.currentLabel}共 ${fmtAmount(total)}`)
   const scope = truncated ? `（僅分析最近 ${cur} 筆，共 ${currentAll.length} 筆）` : ''
 
   return {
@@ -131,7 +168,7 @@ export async function runReasoning(opts: {
     total,
     picked: picked.map(p => ({ id: p.row.id, reason: p.reason })),
     // 觀察句補句號再接金額句（畫面上兩句連續顯示）
-    summaryText: [aiSummary && !/[。！？.!?]$/.test(aiSummary) ? `${aiSummary}。` : aiSummary, `${facts}${scope}。`].filter(Boolean).join(''),
-    meta: { analyzed: cur, totalInPeriod, truncated },
+    summaryText: [preNote, aiSummary && !/[。！？.!?]$/.test(aiSummary) ? `${aiSummary}。` : aiSummary, `${facts}${scope}。`].filter(Boolean).join(''),
+    meta: { analyzed: cur, totalInPeriod, truncated, preExcluded },
   }
 }

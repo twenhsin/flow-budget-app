@@ -1,5 +1,20 @@
 # Filo 開發進度紀錄
 
+## 2026-12-29
+
+### 修復：否定詞＋真實類別被當成正向篩選（線上回報）
+- **症狀**：「撇除舒壓，額外消費多少錢」回覆的是舒壓的總金額
+- **根因**：路由的篩選條件沒有正反之分。AI 有判斷為推理模式，但仍把「舒壓」列成一般 filter；推理模組照 filter 只保留舒壓紀錄再分析，結果變成舒壓的金額（同類問句如「除了舒壓以外這個月花多少」也會中）
+- **修正**：
+  - `queryRouter.ts`：filter 新增 `negate`；`routerToPlan()` 拆成正向 `queryItems` 與反向 `excludeItems`；新增 `applyNegationGuard()` 程式保險（否定範圍到標點或「以外」為止、範圍內篩選詞強制排除、AI 漏列時以真實類別／品項補上、排除後無主觀詞改走快車道）；`normalizeRouterOutput()` 移除比對不到帳本的反向關鍵字（主觀詞不能當排除條件）
+  - `queryExecutor.ts`：`QueryPlan.excludeItems`＋`withoutExcluded()`，所有計算前先移除
+  - `queryReasoner.ts`：`excludeFilters` 先移除再送 AI；`reasoningUserMessage()` 去掉已處理的排除語句；`summary_text` 以「已先排除舒壓（N 筆，$X）。」開頭；`reasoning_meta.preExcluded`
+  - `query-expenses.post.ts`：快車道排除查詢產生 `summary_text`（「已排除舒壓（N 筆，$X），以下為其餘消費。」）
+  - `promptBuilder.ts`：路由 prompt 加入排除語意與 `negate` 規則；推理 prompt 說明已排除項目、不要因排除詞選 exclude
+  - `pages/query-result.vue`：說明區塊改為只要有 `summary_text` 就顯示（推理顯示「AI 觀察」、其餘顯示「計算說明」）
+- **開發中抓到的兩個連帶問題**：①否定範圍原本以字數計，「撇除舒壓，額外消費」會把「額外消費」也算進去 → 範圍改到標點為止 ②prompt 加入排除規則後，AI 把「撇除本月額外消費」的主觀詞也標成排除，導致改走快車道並顯示「已排除額外消費（0 筆）」→ 只允許排除真實存在的類別／品項；以及推理 AI 看到「撇除」誤選 exclude → 給 AI 的問題先移除已處理的排除語句
+- **測試**：測試帳本新增自訂類別「舒壓」3 筆；路由 Eval 新增 4 題否定詞案例（24/24，連續兩輪）；推理 Eval 新增「撇除舒壓，額外消費多少錢」與「撇除舒壓，本月花多少」（7/7，連續三輪）；確定性測試新增 13 項（保險規則邊界、排除金額、推理訊息改寫），共 26/26；等價測試 32 項不一致 0；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤；寫死值掃描違規數不變
+
 ## 2026-12-28
 
 ### 上線前調整

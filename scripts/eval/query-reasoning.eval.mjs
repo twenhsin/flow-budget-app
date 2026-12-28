@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 慢車道推理 Eval（會呼叫 OpenAI：每題 2 次 gpt-4o 請求，路由＋推理）
+ * 慢車道推理與否定詞排除 Eval（會呼叫 OpenAI：推理題每題 2 次、快車道題 1 次 gpt-4o 請求）
  * 以測試帳本（scripts/eval/fixtures.mjs）跑完整 query-expenses handler，驗證：
  * - 路由判為 reasoning_analysis、include／exclude 判斷正確
  * - 明顯的一次性支出被挑出、固定支出不被誤判
@@ -45,6 +45,10 @@ const CASES = [
   { q: '上個月有什麼不必要的開銷？', mode: 'include', period: NOV, mustNotPick: REGULAR_NOV },
   { q: '這個月扣掉非固定支出後花了多少', mode: 'exclude', period: DEC, mustNotPick: ['e15', 'e12'] },
   { q: '本月餐飲有沒有異常的花費', mode: 'include', period: DEC, onlyCategory: '餐飲' },
+  // 否定詞＋真實類別：先排除舒壓，再判斷額外消費
+  { q: '撇除舒壓，額外消費多少錢', mode: 'include', period: DEC, preExclude: '舒壓', mustPick: ['e09'], mustNotPick: REGULAR_DEC },
+  // 否定詞但無主觀詞：快車道由程式直接扣除，不需推理
+  { q: '撇除舒壓，本月花多少', structured: true, period: DEC, preExclude: '舒壓' },
 ]
 
 // 同時執行多題，於整個執行期間關閉 server log（逐題切換 console.log 會互相覆蓋）
@@ -64,20 +68,35 @@ async function ask(question) {
 
 function check(c, r) {
   const errs = []
+  const excludedIds = c.preExclude ? c.period.filter(id => byId[id].category === c.preExclude) : []
+  const preNote = c.preExclude ? `排除${c.preExclude}（${excludedIds.length} 筆，$${sumIds(excludedIds).toLocaleString('en-US')}）` : ''
+
+  if (c.structured) {
+    if (r.action !== 'structured_query') return [`action=${r.action}（預期 structured_query）`]
+    const expect = sumIds(c.period) - sumIds(excludedIds)
+    if (r.total !== expect) errs.push(`total=${r.total}，應為本期 ${sumIds(c.period)} − ${c.preExclude} ${sumIds(excludedIds)} = ${expect}`)
+    if (r.items.some(i => excludedIds.includes(i.id))) errs.push(`明細仍含${c.preExclude}`)
+    if (!r.summary_text?.includes(preNote)) errs.push(`summary_text 應說明「${preNote}」，實得：${r.summary_text}`)
+    return errs
+  }
+
   if (r.action !== 'reasoning_analysis') return [`action=${r.action}（預期 reasoning_analysis）`]
   if (!r.reasoning_meta) return ['推理未完成（走了降級流程）']
   if (r.reasoning_meta.mode !== c.mode) errs.push(`mode=${r.reasoning_meta.mode}（預期 ${c.mode}）`)
   const picked = (c.mode === 'include' ? r.matched : r.excluded).map(p => p.id)
   for (const id of picked) if (!c.period.includes(id)) errs.push(`挑到期間外的紀錄 ${id}（${byId[id]?.name}）`)
+  for (const id of picked) if (excludedIds.includes(id)) errs.push(`挑到使用者要求排除的${c.preExclude}：${byId[id].name}`)
+  if (c.preExclude && !r.summary_text?.includes(preNote)) errs.push(`summary_text 應說明「已先${preNote}」，實得：${r.summary_text}`)
   for (const id of c.mustPick ?? []) if (!picked.includes(id)) errs.push(`應挑出 ${byId[id].name}（${id}）`)
   for (const id of c.mustNotPick ?? []) if (picked.includes(id)) errs.push(`不應挑出固定／日常支出 ${byId[id].name}（${id}）`)
   if (c.onlyCategory) for (const id of picked) if (byId[id].category !== c.onlyCategory) errs.push(`挑到非${c.onlyCategory}：${byId[id].name}`)
 
   // 金額全部由 server 計算：依 id 重算
-  const expectTotal = c.mode === 'include' ? sumIds(picked) : sumIds(c.period.filter(id => !c.onlyCategory || byId[id].category === c.onlyCategory)) - sumIds(picked)
+  const base = c.period.filter(id => (!c.onlyCategory || byId[id].category === c.onlyCategory) && !excludedIds.includes(id))
+  const expectTotal = c.mode === 'include' ? sumIds(picked) : sumIds(base) - sumIds(picked)
   if (r.total !== expectTotal) errs.push(`total=${r.total}，依 id 重算應為 ${expectTotal}`)
   if (r.items.reduce((s, i) => s + i.amount, 0) !== r.total) errs.push('明細加總與 total 不一致')
-  const allowed = new Set([r.total, sumIds(picked), ...picked.map(id => byId[id].amount)].map(n => `$${n.toLocaleString('en-US')}`))
+  const allowed = new Set([r.total, sumIds(picked), sumIds(excludedIds), ...picked.map(id => byId[id].amount)].map(n => `$${n.toLocaleString('en-US')}`))
   for (const amt of r.summary_text?.match(/\$[\d,]+/g) ?? []) if (!allowed.has(amt)) errs.push(`summary_text 出現無法由 id 重算的金額 ${amt}`)
   return errs
 }

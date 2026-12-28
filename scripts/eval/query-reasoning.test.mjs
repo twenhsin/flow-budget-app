@@ -37,6 +37,7 @@ async function run(gpt, { guest = false, question = '這個月哪一筆是額外
 
 // 本月（12/01–12/26）本人紀錄，由新到舊 → T1=e01 … T15=e15
 const dec = expenses.filter(e => e.user_id === USER_ID && e.created_at >= '2026-12-01' && e.created_at < '2026-12-27')
+  .sort((a, b) => b.created_at.localeCompare(a.created_at))
 const decTotal = dec.reduce((s, e) => s + e.amount, 0)
 const byId = Object.fromEntries(expenses.map(e => [e.id, e]))
 const code = id => `T${dec.findIndex(e => e.id === id) + 1}`
@@ -138,6 +139,108 @@ test('超過 150 筆：exclude 仍從整個本期扣除，並標示僅分析部�
   assert.equal(r.reasoning_meta.truncated, true)
   assert.equal(r.reasoning_meta.analyzed, 150)
   assert.ok(r.summary_text.includes('僅分析最近 150 筆，共 180 筆'), r.summary_text)
+})
+
+// ─── 否定詞排除（撇除舒壓…） ─────────────────────────────────────────────────
+const { applyNegationGuard } = await imp('server/utils/queryRouter.ts')
+const relax = dec.filter(e => e.category === '舒壓')
+const relaxTotal = relax.reduce((s, e) => s + e.amount, 0)
+const R0 = { action: 'reasoning_analysis', time: 'this_month', filters: [], view: 'total', n: null, title: '', reason: '', clarification: null }
+const cats = ['餐飲', '交通', '居住', '寵物', '舒壓', '額外消費']
+const items = [{ name: '房租', category: '居住' }, { name: '泰式按摩', category: '休閒' }, { name: '按摩', category: '休閒' }]
+
+test('保險：AI 漏列被否定的類別 → 自動補上排除條件', () => {
+  const r = applyNegationGuard(R0, '撇除舒壓，額外消費多少錢', cats, items)
+  assert.deepEqual(r.filters.map(f => [f.value, f.negate]), [['舒壓', true]])
+  assert.equal(r.action, 'reasoning_analysis', '有主觀詞「額外」維持推理')
+})
+
+test('保險：AI 把被否定的類別當正向篩選 → 翻轉為排除', () => {
+  const r = applyNegationGuard({ ...R0, filters: [{ type: 'category', value: '舒壓', matchedItems: [], negate: false }] }, '除了舒壓以外這個月花了多少', cats, items)
+  assert.equal(r.filters[0].negate, true)
+  assert.equal(r.action, 'structured_query', '無主觀詞 → 改走快車道')
+})
+
+test('保險：否定詞與品項間隔修飾語（扣掉每個月的房租）仍判為排除', () => {
+  const r = applyNegationGuard({ ...R0, action: 'structured_query' }, '扣掉每個月的房租，上個月花多少', cats, items)
+  assert.deepEqual(r.filters.map(f => [f.value, f.negate]), [['房租', true]])
+})
+
+test('保險：已列長詞時不重複補短詞（泰式按摩 vs 按摩）', () => {
+  const r = applyNegationGuard({ ...R0, action: 'structured_query' }, '撇除泰式按摩本月花多少', cats, items)
+  assert.deepEqual(r.filters.map(f => f.value), ['泰式按摩'])
+})
+
+test('保險：否定範圍不跨標點（撇除舒壓，額外消費 → 只排除舒壓）', () => {
+  const r = applyNegationGuard({ ...R0, filters: [{ type: 'category', value: '額外消費', matchedItems: [], negate: false }] }, '撇除舒壓，額外消費多少錢', cats, items)
+  assert.deepEqual(r.filters.map(f => [f.value, f.negate]).sort(), [['舒壓', true], ['額外消費', false]])
+})
+
+test('保險：一個否定詞可涵蓋並列項目（撇除舒壓和寵物）', () => {
+  const r = applyNegationGuard({ ...R0, action: 'structured_query' }, '撇除舒壓和寵物本月花多少', cats, items)
+  assert.deepEqual(r.filters.map(f => [f.value, f.negate]).sort(), [['寵物', true], ['舒壓', true]])
+})
+
+test('保險：沒有否定詞、或否定詞在類別之後，都不改動', () => {
+  const pos = { ...R0, action: 'structured_query', filters: [{ type: 'category', value: '舒壓', matchedItems: [], negate: false }] }
+  assert.equal(applyNegationGuard(pos, '本月舒壓花多少', cats, items).filters[0].negate, false)
+  assert.equal(applyNegationGuard(pos, '舒壓花多少，不算今天', cats, items).filters[0].negate, false)
+})
+
+test('保險：使用者自建「額外消費」類別時，「撇除額外消費」走快車道精準扣除', () => {
+  const r = applyNegationGuard(R0, '撇除額外消費這個月花多少', cats, items)
+  assert.deepEqual(r.filters.map(f => [f.value, f.negate]), [['額外消費', true]])
+  assert.equal(r.action, 'structured_query')
+})
+
+test('主觀詞不能當排除條件：「撇除本月額外消費」維持推理模式', async () => {
+  const { normalizeRouterOutput } = await imp('server/utils/queryRouter.ts')
+  const raw = { action: 'reasoning_analysis', time: 'this_month', view: 'total', filters: [{ type: 'keyword', value: '額外消費', matchedItems: [], negate: true }] }
+  const n = normalizeRouterOutput(raw, ['餐飲', '舒壓'], items)
+  assert.deepEqual(n.filters, [], '帳本比對不到的主觀詞應被移除')
+  assert.equal(applyNegationGuard(n, '撇除本月額外消費，這月花多少', ['餐飲', '舒壓'], items).action, 'reasoning_analysis')
+  // 真實品項仍保留排除
+  const kept = normalizeRouterOutput({ ...raw, filters: [{ type: 'keyword', value: '房租', matchedItems: [], negate: true }] }, ['餐飲'], items)
+  assert.deepEqual(kept.filters.map(f => [f.value, f.negate]), [['房租', true]])
+})
+
+test('推理訊息：移除已處理的排除語句，保留真正要回答的問題', async () => {
+  const { reasoningUserMessage } = await imp('server/utils/queryReasoner.ts')
+  assert.ok(reasoningUserMessage('撇除舒壓，額外消費多少錢', ['舒壓']).endsWith('依這個問題判斷 mode 與挑選：額外消費多少錢）'))
+  assert.ok(reasoningUserMessage('除了舒壓以外，這個月有什麼不必要的開銷', ['舒壓']).endsWith('：這個月有什麼不必要的開銷）'))
+  assert.equal(reasoningUserMessage('這個月哪一筆是額外消費', []), '使用者問題：這個月哪一筆是額外消費')
+})
+
+const negRoute = (extra = {}) => route({ filters: [{ type: 'category', value: '舒壓', matchedItems: [], negate: true }], ...extra })
+
+test('推理＋排除：舒壓不送給 AI，summary 說明先排除了什麼', async () => {
+  // 先排除舒壓後，T 代號只對應非舒壓紀錄
+  const nonRelax = dec.filter(e => e.category !== '舒壓')
+  const r = await run([negRoute(), { mode: 'include', ids: [`T${nonRelax.findIndex(e => e.id === 'e09') + 1}`], reasons: {}, summary: '' }], { question: '撇除舒壓，額外消費多少錢' })
+  const lines = mockOpenAI.requests[1].messages[0].content.split('\n').filter(l => /^[TP]\d+ \|/.test(l))
+  assert.ok(!lines.some(l => l.includes('| 舒壓 |')), '明細不應含舒壓')
+  assert.ok(mockOpenAI.requests[1].messages[0].content.includes('使用者要求排除的「舒壓」已由系統從明細中移除'))
+  assert.equal(r.total, 25000)
+  assert.ok(r.summary_text.startsWith(`已先排除舒壓（${relax.length} 筆，$${relaxTotal.toLocaleString('en-US')}）。`), r.summary_text)
+  assert.deepEqual(r.reasoning_meta.preExcluded, { labels: ['舒壓'], count: relax.length, amount: relaxTotal })
+})
+
+test('推理＋排除（exclude mode）：總額＝本期 − 舒壓 − AI 排除項目', async () => {
+  // 先排除舒壓後，T 代號只對應非舒壓紀錄
+  const nonRelax = dec.filter(e => e.category !== '舒壓')
+  const t = id => `T${nonRelax.findIndex(e => e.id === id) + 1}`
+  const r = await run([negRoute(), { mode: 'exclude', ids: [t('e09')], reasons: {}, summary: '' }], { question: '撇除舒壓後，再扣掉額外消費，這月花多少' })
+  assert.equal(r.total, decTotal - relaxTotal - 25000)
+  assert.ok(!r.items.some(i => i.category === '舒壓'))
+})
+
+test('快車道排除：撇除舒壓本月花多少 → 程式直接扣除並說明', async () => {
+  const r = await run([negRoute({ action: 'structured_query', view: 'total' })], { question: '撇除舒壓，本月花多少' })
+  assert.equal(r.action, 'structured_query')
+  assert.equal(r.total, decTotal - relaxTotal)
+  assert.ok(!r.items.some(i => i.category === '舒壓'))
+  assert.equal(r.summary_text, `已排除舒壓（${relax.length} 筆，$${relaxTotal.toLocaleString('en-US')}），以下為其餘消費。`)
+  assert.equal(mockOpenAI.requests.length, 1, '快車道不應呼叫推理')
 })
 
 let fail = 0

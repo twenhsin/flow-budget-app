@@ -222,9 +222,9 @@
         </svg>
       </div>
 
-      <!-- 推理總結：AI 觀察句＋後端計算的金額說明 -->
-      <div v-if="result.action === 'reasoning_analysis' && result.summary_text" class="qr-insight">
-        <span class="qr-insight-label">AI 觀察</span>
+      <!-- 推理總結／排除說明：AI 觀察句＋後端計算的金額說明 -->
+      <div v-if="result.summary_text" class="qr-insight">
+        <span class="qr-insight-label">{{ result.action === 'reasoning_analysis' ? 'AI 觀察' : '計算說明' }}</span>
         <p class="qr-insight-text">{{ result.summary_text }}</p>
       </div>
 

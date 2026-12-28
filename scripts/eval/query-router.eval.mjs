@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * 查帳意圖路由 Eval（會呼叫 OpenAI，約 20 次 gpt-4o 請求）
+ * 查帳意圖路由 Eval（會呼叫 OpenAI，約 24 次 gpt-4o 請求）
  * 直接測試正式程式碼 server/utils/queryRouter.ts 的 routeQuery()＋routerToPlan()，
- * 涵蓋舊版 12 種版型與新版推理／反問／超出範圍。
+ * 涵蓋舊版 12 種版型、新版推理／反問／超出範圍，以及否定詞排除（撇除舒壓…）。
  *
  * 用法：TZ=UTC node --import ./scripts/eval/harness/register.mjs scripts/eval/query-router.eval.mjs [--verbose]
  * 金鑰：從專案根目錄 .env 讀入 OPENAI_API_KEY，僅載入 process，不會輸出任何內容。
@@ -37,7 +37,7 @@ const cal = getTwCalendar()
 const availableCategories = [...new Set([...CATEGORY_NAMES, ...customCategories])]
 const frequentItems = getGuestFrequentItems(guestExpenses)
 
-// ─── 20 題 ───────────────────────────────────────────────────────────────────
+// ─── 24 題 ───────────────────────────────────────────────────────────────────
 // 欄位皆為「必須符合」；陣列代表可接受值之一。filters 為子集比對（matched：matchedItems 必須包含）
 const S = 'structured_query'
 const CASES = [
@@ -64,6 +64,11 @@ const CASES = [
   { q: '這個月哪一筆是額外消費？', action: 'reasoning_analysis' },
   { q: '上個月那個多少錢', action: 'needs_clarification', clarificationMin: 2 },
   { q: '今天台北天氣如何', action: 'out_of_scope' },
+  // 否定詞＋真實類別／品項：必須是「排除」，不可正向篩選
+  { q: '撇除舒壓，額外消費多少錢', action: 'reasoning_analysis', filters: [{ type: 'category', value: '舒壓', negate: true }], noPositive: true },
+  { q: '撇除舒壓，本月花多少', action: S, view: ['total', 'list'], time: 'this_month', filters: [{ type: 'category', value: '舒壓', negate: true }], noPositive: true },
+  { q: '除了舒壓以外這個月花了多少', action: S, view: ['total', 'list'], filters: [{ type: 'category', value: '舒壓', negate: true }], noPositive: true },
+  { q: '扣掉房租，上個月花多少', action: S, view: ['total', 'list'], time: 'last_month', filters: [{ type: 'keyword', value: '房租', negate: true }], noPositive: true },
 ]
 
 const oneOf = (v, exp) => (Array.isArray(exp) ? exp : [exp]).includes(v)
@@ -83,8 +88,10 @@ function check(c, r, derived) {
       const hit = r.filters.find(x => x.type === f.type && x.value.toLowerCase() === f.value.toLowerCase())
       if (!hit) { errs.push(`缺少 filter ${f.type}:${f.value}（實得 ${JSON.stringify(r.filters.map(x => `${x.type}:${x.value}`))}）`); continue }
       for (const m of f.matched ?? []) if (!hit.matchedItems.includes(m)) errs.push(`${f.value} 的 matchedItems 缺 ${m}（實得 ${JSON.stringify(hit.matchedItems)}）`)
+      if ('negate' in f && hit.negate !== f.negate) errs.push(`${f.value} 的 negate=${hit.negate}（預期 ${f.negate}）`)
     }
   }
+  if (c.noPositive && derived.plan.queryItems.length) errs.push(`不應有正向篩選，實得 ${JSON.stringify(derived.plan.queryItems.map(q => q.value))}`)
   if (c.clarificationMin && (r.clarification?.options?.length ?? 0) < c.clarificationMin) errs.push(`clarification 選項不足 ${c.clarificationMin} 個`)
   return errs
 }

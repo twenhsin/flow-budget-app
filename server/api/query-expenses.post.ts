@@ -1,6 +1,6 @@
 import { getAvailableCategories, getFrequentItems, getGuestFrequentItems, getUserContext } from '../utils/promptBuilder'
 import { getTwCalendar } from '../utils/queryDates'
-import { dbRowSource, executeQuery, guestRowSource, type ExpenseRow, type RowSource } from '../utils/queryExecutor'
+import { dbRowSource, executeQuery, guestRowSource, matchesFilter, type ExpenseRow, type RowSource } from '../utils/queryExecutor'
 import { runReasoning, type ReasoningResult } from '../utils/queryReasoner'
 import { routeQuery, routerToPlan, type RouterOutput } from '../utils/queryRouter'
 
@@ -65,9 +65,10 @@ export default defineEventHandler(async (event) => {
   let summaryText: string | null = null
   if (route.action === 'reasoning_analysis') {
     try {
-      reasoning = await runReasoning({ question, apiKey, range, filters: plan.queryItems, getRows })
+      reasoning = await runReasoning({ question, apiKey, range, filters: plan.queryItems, excludeFilters: plan.excludeItems, getRows })
       plan.queryType = reasoning.mode === 'include' ? 'list' : 'total'
       plan.queryItems = []
+      plan.excludeItems = undefined // reasoning.rows 已排除過
       summaryText = reasoning.summaryText
     }
     catch (err) {
@@ -75,6 +76,13 @@ export default defineEventHandler(async (event) => {
       console.error('[query-expenses] 推理失敗，退回列出明細:', err)
       summaryText = '推理分析暫時無法完成，先為您列出期間明細。'
     }
+  }
+
+  // 快車道的排除查詢：說明排除了哪些項目與金額（全部由程式計算）
+  if (!reasoning && route.action === 'structured_query' && plan.excludeItems?.length) {
+    const excluded = (await getRows(plan.dateFrom, plan.dateTo)).filter(r => plan.excludeItems!.some(f => matchesFilter(r, f)))
+    const amount = excluded.reduce((s, r) => s + r.amount, 0)
+    summaryText = `已排除${plan.excludeItems.map(f => f.value).join('、')}（${excluded.length} 筆，$${amount.toLocaleString('en-US')}），以下為其餘消費。`
   }
 
   const rowsForView: RowSource = reasoning ? async () => reasoning!.rows : getRows
