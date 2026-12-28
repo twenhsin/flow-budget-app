@@ -1,5 +1,6 @@
 import type { BudgetRecord } from '~/types'
 import { getGuestExpenses } from '~/composables/useGuestExpenses'
+import { getGuestCustomFields } from '~/composables/useCustomFields'
 
 export const useRecords = () => {
   const pendingRecords = useState<BudgetRecord[]>('pendingRecords', () => [])
@@ -52,17 +53,19 @@ export const useRecords = () => {
             .sort((a, b) => b.created_at.localeCompare(a.created_at))
             .slice(0, 20)
             .map(r => ({ name: r.name, category: r.category }))
+      // 訪客的自訂欄位定義在 localStorage，需由前端帶入（登入者由 server 從 DB 撈）
+      const customFields = user.value ? [] : getGuestCustomFields()
       const data = await $fetch<{
-        expenses?: { item: string; amount: number; category: string; date: string }[]
+        expenses?: { item: string; amount: number; category: string; date: string; custom_data?: Record<string, string> }[]
         name: string
         amount: number
         category: string
       }>('/api/parse-entry', {
         method: 'POST',
-        body: { text: truncated, userCategories, recentRecords },
+        body: { text: truncated, userCategories, recentRecords, customFields },
       })
       const list = data.expenses?.length ? data.expenses : [{ item: data.name, amount: data.amount, category: data.category }]
-      return list.map(e => ({ name: e.item, amount: e.amount, category: e.category, aiCategory: e.category }))
+      return list.map(e => ({ name: e.item, amount: e.amount, category: e.category, aiCategory: e.category, custom_data: 'custom_data' in e ? e.custom_data ?? {} : {} }))
     }
     catch (e: unknown) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

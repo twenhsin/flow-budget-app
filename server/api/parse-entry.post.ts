@@ -6,6 +6,7 @@ import {
   getUserContext,
   type ItemCategory,
 } from '../utils/promptBuilder'
+import { extractCustomData, getCustomFields, stripFieldText } from '../utils/customFields'
 import { resolveEntries, type AiEntry } from '../utils/entryMath'
 import { getTwCalendar } from '../utils/queryDates'
 
@@ -23,7 +24,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 500, message: 'OPENAI_API_KEY 未設定' })
   }
 
-  const { text: rawText, userCategories = [], recentRecords = [] } = await readBody(event)
+  const { text: rawText, userCategories = [], recentRecords = [], customFields: clientFields = [] } = await readBody(event)
   if (!rawText?.trim()) {
     throw createError({ statusCode: 400, message: '缺少輸入文字' })
   }
@@ -38,12 +39,16 @@ export default defineEventHandler(async (event) => {
   // 上下文組裝（Skills/product/ai-prompt-builder.md）
   const ctx = await getUserContext(event)
   const availableCategories = await getAvailableCategories(ctx, Array.isArray(userCategories) ? userCategories : [])
-  const { corrections, history } = await getCorrectionExamples(ctx, availableCategories, guestRecent)
+  const [{ corrections, history }, customFields] = await Promise.all([
+    getCorrectionExamples(ctx, availableCategories, guestRecent),
+    // 自訂欄位：登入者從 DB 撈，訪客由前端帶入 localStorage 定義
+    getCustomFields(ctx, clientFields),
+  ])
 
   const gptBody = {
     model: 'gpt-4o',
     messages: [
-      { role: 'system', content: buildParsePrompt({ availableCategories, corrections, history }) },
+      { role: 'system', content: buildParsePrompt({ availableCategories, corrections, history, customFields }) },
       { role: 'user', content: `輸入：「${text}」` },
     ],
     temperature: 0,
@@ -106,7 +111,10 @@ export default defineEventHandler(async (event) => {
     const exactCategory = findExactCorrection(e.name, corrections)
     if (exactCategory) console.log(`[parse-entry] Exact Match 套用修正：「${e.name}」→ ${exactCategory}（AI 原判 ${e.aiCategory}）`)
     if (e.amountSource !== 'ai_expr') console.log(`[parse-entry] 「${e.name}」金額來源：${e.amountSource}`)
-    return { item: e.name, amount: e.amount, category: exactCategory ?? e.aiCategory, date: today }
+    // 自訂欄位：每一筆各自驗證（單選須為選項之一、文字須出現在原文），key 轉為欄位 id
+    const custom_data = extractCustomData(e.aiCustom, text, customFields)
+    const item = stripFieldText(e.name, custom_data, customFields)
+    return { item, amount: e.amount, category: findExactCorrection(item, corrections) ?? exactCategory ?? e.aiCategory, date: today, custom_data }
   })
 
   if (!expenses.length) {

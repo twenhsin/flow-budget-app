@@ -1,0 +1,113 @@
+/**
+ * 動態欄位系統：前後端共用的定義與領域邊界護欄（確定性，不經過 AI）
+ * 規格：Skills/product/ai-prompt-builder.md 第二節第 5 點
+ * - 自訂欄位只能記錄「消費附加屬性」（支付方式、消費地點、備註…），不可改變交易性質
+ * - 每人最多 3 個；custom_data 的 key 一律是欄位 id（決策 A）
+ */
+
+export type CustomFieldType = 'text' | 'select'
+
+export interface CustomField {
+  id: string
+  name: string
+  field_type: CustomFieldType
+  options: string[]
+  /** 僅控制紀錄列表是否顯示 Info 圖示；隱藏的欄位 AI 照常萃取、表單與查帳照常使用（決策 B） */
+  is_visible: boolean
+  sort_order: number
+}
+
+/** 建立前的欄位提案（尚無 id） */
+export type CustomFieldDraft = Pick<CustomField, 'name' | 'field_type' | 'options'>
+
+export const MAX_CUSTOM_FIELDS = 3
+export const FIELD_NAME_MAX = 10
+export const FIELD_OPTION_MAX = 10
+export const FIELD_OPTIONS_LIMIT = 10
+export const FIELD_VALUE_MAX = 50
+
+// 會改變交易性質（收入、資產）的詞：一律攔截
+const INCOME_RE = /收入|進帳|入帳|薪水|薪資|月薪|年薪|工資|獎金|存款|儲蓄|存錢|餘額|資產|淨值|負債|收款|股息|利息|分紅|退款/
+// Filo 內建欄位（金額、品項、類別、日期）的常見說法
+const BUILTIN_NAMES = ['金額', '價格', '價錢', '花費', '費用', '品項', '項目', '名稱', '品名', '消費名稱', '類別', '分類', '種類', '日期', '時間', '消費日期']
+
+export const FIELD_REJECT_INCOME = 'Filo 專注於消費支出追蹤，暫不支援收入或資產類欄位；建議可新增「支付方式」、「消費地點」或「備註」等消費屬性欄位。'
+
+export type FieldRejectReason = 'income' | 'builtin' | 'limit' | 'duplicate' | 'invalid'
+
+export type FieldCheckResult =
+  | { ok: true; field: CustomFieldDraft }
+  | { ok: false; reason: FieldRejectReason; message: string }
+
+const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase()
+
+/** 欄位名稱清理：去引號、去尾端「欄位」與「的」 */
+export function cleanFieldName(raw: string): string {
+  return String(raw ?? '')
+    .replace(/[「」『』"'“”‘’]/g, '')
+    .replace(/(的)?(欄位|欄)$/, '')
+    .trim()
+}
+
+/** 選項清理：去空白與重複，每個最多 10 字，最多 10 個 */
+export function cleanFieldOptions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const o of raw) {
+    const v = typeof o === 'string' ? o.replace(/[「」"']/g, '').trim() : ''
+    if (!v || v.length > FIELD_OPTION_MAX || out.some(x => norm(x) === norm(v))) continue
+    out.push(v)
+    if (out.length >= FIELD_OPTIONS_LIMIT) break
+  }
+  return out
+}
+
+/** 是否含收入／資產類詞彙（欄位名稱或任一選項） */
+export const isIncomeLike = (text: string) => INCOME_RE.test(text)
+
+/**
+ * 首頁輸入是否為「建立欄位」指令：須同時有「欄位」與新增類動詞，且不是刪除／關閉。
+ * 一般記帳（「午餐 150 刷卡」）不含「欄位」，不會被誤判。
+ */
+export function detectFieldCommand(text: string): boolean {
+  const t = String(text ?? '')
+  return /欄位/.test(t)
+    && /(新增|增加|加入|加上|加|建立|建|開|設定|設|想要|要)/.test(t)
+    && !/(刪除|刪掉|移除|關閉|隱藏|改名)/.test(t)
+}
+
+/**
+ * 欄位提案的確定性檢查（建立前、確認卡片編輯後、server 回傳前都會跑）
+ * 收入類 → 攔截；內建欄位 → 提示已內建；超過 3 個、名稱重複 → 提示
+ */
+export function checkFieldDraft(draft: { name?: unknown; field_type?: unknown; options?: unknown }, existing: Pick<CustomField, 'name'>[]): FieldCheckResult {
+  const name = cleanFieldName(typeof draft.name === 'string' ? draft.name : '')
+  const options = cleanFieldOptions(draft.options)
+
+  if (isIncomeLike(name) || options.some(isIncomeLike)) return { ok: false, reason: 'income', message: FIELD_REJECT_INCOME }
+  if (!name || name.length > FIELD_NAME_MAX) {
+    return { ok: false, reason: 'invalid', message: `欄位名稱需為 1～${FIELD_NAME_MAX} 個字，例如「新增備註欄位」。` }
+  }
+  if (BUILTIN_NAMES.some(b => norm(b) === norm(name))) {
+    return { ok: false, reason: 'builtin', message: `金額、品項、類別、日期是 Filo 內建欄位，不需要另外新增；可以新增「支付方式」、「消費地點」或「備註」等消費屬性欄位。` }
+  }
+  if (existing.some(f => norm(f.name) === norm(name))) return { ok: false, reason: 'duplicate', message: `已經有「${name}」欄位了。` }
+  if (existing.length >= MAX_CUSTOM_FIELDS) {
+    return { ok: false, reason: 'limit', message: `自訂欄位最多 ${MAX_CUSTOM_FIELDS} 個，已達上限；可以到紀錄頁的欄位設定刪除不需要的欄位。` }
+  }
+
+  // 單選卻沒有任何選項時，改為文字欄位（之後可在確認卡片或欄位設定補選項）
+  const field_type = draft.field_type === 'select' && options.length ? 'select' : 'text'
+  return { ok: true, field: { name, field_type, options: field_type === 'select' ? options : [] } }
+}
+
+/** 只保留現存欄位的值（決策 C：刪除欄位後舊值留在資料庫，但畫面與 AI 一律忽略） */
+export function liveCustomData(data: unknown, fields: Pick<CustomField, 'id'>[]): Record<string, string> {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {}
+  const out: Record<string, string> = {}
+  for (const f of fields) {
+    const v = (data as Record<string, unknown>)[f.id]
+    if (typeof v === 'string' && v.trim()) out[f.id] = v
+  }
+  return out
+}

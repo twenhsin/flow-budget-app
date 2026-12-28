@@ -1,6 +1,7 @@
 import type { H3Event } from 'h3'
 import { serverSupabaseClient, serverSupabaseUser } from '#supabase/server'
 import { CATEGORY_NAMES } from '../../constants/categories'
+import type { CustomField } from '../../constants/customFields'
 
 /**
  * 共用上下文組裝器（規格：Skills/product/ai-prompt-builder.md）
@@ -175,8 +176,10 @@ export function buildParsePrompt(opts: {
   availableCategories: string[]
   corrections: ItemCategory[]
   history: ItemCategory[]
+  /** 使用者自訂欄位（含隱藏欄位：隱藏只影響列表 Info 圖示，萃取照常） */
+  customFields?: CustomField[]
 }): string {
-  const { availableCategories, corrections, history } = opts
+  const { availableCategories, corrections, history, customFields = [] } = opts
   const fmt = (rows: ItemCategory[]) => rows.map(r => `- 「${r.name}」 → ${r.category}`).join('\n')
 
   const sections = [
@@ -205,9 +208,23 @@ ${fmt(corrections)}`)
 ${fmt(history)}`)
   }
 
+  if (customFields.length) {
+    const desc = customFields.map(f => f.field_type === 'select'
+      ? `- ${f.name}（單選，只能填：${f.options.join('、')}）`
+      : `- ${f.name}（文字，從輸入中原文抄出）`).join('\n')
+    sections.push(`[使用者自訂欄位]
+使用者為消費紀錄建立了以下附加欄位。輸入中有明確提到時才填入該筆的 custom，沒提到就不要填：
+${desc}
+- 單選欄位只能填清單中的選項；同義說法對應到最接近的選項（例如「信用卡」→「刷卡」），對應不到就不要填
+- 文字欄位的值要原封不動從輸入抄出，不要改寫或補字（例如「拿鐵 70 備註請同事」→ 備註：「請同事」）
+- 欄位內容不是品項名稱的一部分（「午餐 150 刷卡」的品項是「午餐」）
+- 一次說明套用到多筆時（例如「午餐150 晚餐200 都刷卡」），每一筆都要填`)
+  }
+
+  const customExample = customFields.length ? `, "custom": {"${customFields[0].name}": "值"}` : ''
   sections.push(`[輸出格式規範]
 只回傳 JSON，不要其他文字：
-{"items": [{"name": "品項名稱", "amount_expr": "原文中的金額或算式", "category": "類別名稱"}]}
+{"items": [{"name": "品項名稱", "amount_expr": "原文中的金額或算式", "category": "類別名稱"${customExample}}]}
 每一筆都要各自依「使用者個人分類習慣」判斷類別。`)
 
   return sections.join('\n\n')

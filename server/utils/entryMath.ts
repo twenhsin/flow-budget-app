@@ -114,6 +114,8 @@ export interface AiEntry {
   name?: unknown
   amount_expr?: unknown
   category?: unknown
+  /** 自訂欄位值（key 為欄位名稱），由 customFields.extractCustomData 驗證 */
+  custom?: unknown
 }
 
 export interface ResolvedEntry {
@@ -123,6 +125,8 @@ export interface ResolvedEntry {
   aiCategory: string
   /** 金額來源：ai_expr＝AI 抄出且經驗證的算式；segment＝AI 算式不可信，改用確定性切分；none＝找不到金額 */
   amountSource: 'ai_expr' | 'segment' | 'none'
+  /** AI 輸出的自訂欄位原始值（未驗證） */
+  aiCustom: unknown
 }
 
 /**
@@ -146,7 +150,7 @@ export function resolveEntries(aiItems: AiEntry[], input: string, availableCateg
 
   const items = aiItems.filter(it => typeof it?.name === 'string' && (it.name as string).trim()).slice(0, MAX_ENTRIES)
   if (!items.length) {
-    return segments.slice(0, MAX_ENTRIES).map(s => ({ name: s.name, amount: toAmount(s.expr) ?? 0, aiCategory: '其他', amountSource: 'segment' as const }))
+    return segments.slice(0, MAX_ENTRIES).map(s => ({ name: s.name, amount: toAmount(s.expr) ?? 0, aiCategory: '其他', amountSource: 'segment' as const, aiCustom: {} }))
   }
 
   return items.map((it) => {
@@ -155,10 +159,10 @@ export function resolveEntries(aiItems: AiEntry[], input: string, availableCateg
     const fromAi = isGroundedExpression(expr, input) ? toAmount(expr) : null
     if (fromAi !== null) {
       findSegment(name) // 標記已使用，避免後續品項誤配
-      return { name, amount: fromAi, aiCategory: validCategory(it.category), amountSource: 'ai_expr' as const }
+      return { name, amount: fromAi, aiCategory: validCategory(it.category), amountSource: 'ai_expr' as const, aiCustom: it.custom }
     }
     const seg = findSegment(name)
     const fromSeg = seg ? toAmount(seg.expr) : null
-    return { name, amount: fromSeg ?? 0, aiCategory: validCategory(it.category), amountSource: fromSeg !== null ? 'segment' as const : 'none' as const }
+    return { name, amount: fromSeg ?? 0, aiCategory: validCategory(it.category), amountSource: fromSeg !== null ? 'segment' as const : 'none' as const, aiCustom: it.custom }
   })
 }

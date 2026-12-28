@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+/**
+ * 動態欄位系統的確定性測試（模擬 GPT，不呼叫 OpenAI）
+ * 驗證建欄位指令偵測、領域護欄（收入類／內建／上限／重複）、欄位值驗證、記帳解析注入與逐筆 custom_data。
+ *
+ * 用法：TZ=UTC node --import ./scripts/eval/harness/register.mjs scripts/eval/custom-fields.test.mjs
+ */
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { mockClient, mockOpenAI } from './harness/mock-db.mjs'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const imp = p => import(pathToFileURL(path.join(ROOT, p)).href)
+const { detectFieldCommand, checkFieldDraft, liveCustomData, FIELD_REJECT_INCOME } = await imp('constants/customFields.ts')
+const { extractCustomData, extractFieldDraft, parseFieldCommand, stripFieldText } = await imp('server/utils/customFields.ts')
+const parseHandler = (await imp('server/api/parse-entry.post.ts')).default
+const commandHandler = (await imp('server/api/field-command.post.ts')).default
+
+const USER = 'u1'
+const F_NOTE = { id: 'f-note', user_id: USER, name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 0 }
+const F_PAY = { id: 'f-pay', user_id: USER, name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay'], is_visible: false, sort_order: 1 }
+const F_PLACE = { id: 'f-place', user_id: USER, name: '消費地點', field_type: 'text', options: [], is_visible: true, sort_order: 2 }
+const FIELDS = [F_NOTE, F_PAY]
+
+const quiet = async (fn) => {
+  const log = console.log
+  const err = console.error
+  console.log = () => {}
+  console.error = () => {}
+  try { return await fn() }
+  finally { console.log = log; console.error = err }
+}
+
+async function parse(text, aiItems, { fields = FIELDS, guest = false } = {}) {
+  mockOpenAI([{ items: aiItems }])
+  return quiet(() => parseHandler(guest
+    ? { body: { text, userCategories: [], customFields: fields }, client: null, user: null }
+    : {
+        body: { text, userCategories: [] },
+        client: mockClient({ expenses: [], categories: [], user_custom_fields: fields }, { id: USER }),
+        user: { id: USER },
+      }))
+}
+
+const tests = []
+const test = (name, fn) => tests.push({ name, fn })
+
+test('建欄位指令偵測：明確指令才算，一般記帳與查帳不誤判', () => {
+  for (const t of ['幫我加一個備註欄位', '新增支付方式欄位，選項有現金、刷卡', '建立消費地點欄位', '我想要一個付款方式的欄位']) assert.equal(detectFieldCommand(t), true, t)
+  for (const t of ['午餐 150 刷卡', '拿鐵 70 備註請同事', '這個月刷卡花多少', '刷卡欄位這個月花多少', '刪除備註欄位', '備註欄位有哪些']) assert.equal(detectFieldCommand(t), false, t)
+})
+
+test('護欄：收入／資產類欄位一律攔截（名稱或選項）', () => {
+  for (const name of ['收入', '薪水', '進帳來源', '存款', '帳戶餘額']) {
+    const r = checkFieldDraft({ name, field_type: 'text', options: [] }, [])
+    assert.deepEqual([r.ok, r.reason, r.message], [false, 'income', FIELD_REJECT_INCOME], name)
+  }
+  assert.equal(checkFieldDraft({ name: '來源', field_type: 'select', options: ['薪水', '獎金'] }, []).reason, 'income')
+})
+
+test('護欄：內建欄位、名稱重複、上限 3 個', () => {
+  for (const name of ['金額', '品項', '類別', '日期']) assert.equal(checkFieldDraft({ name, field_type: 'text' }, []).reason, 'builtin', name)
+  assert.equal(checkFieldDraft({ name: '備註', field_type: 'text' }, FIELDS).reason, 'duplicate')
+  assert.equal(checkFieldDraft({ name: '同行者', field_type: 'text' }, [F_NOTE, F_PAY, F_PLACE]).reason, 'limit')
+})
+
+test('欄位提案清理：去掉「欄位」字尾、單選無選項改為文字、選項去重', () => {
+  assert.deepEqual(checkFieldDraft({ name: '「備註」欄位', field_type: 'text', options: [] }, []).field, { name: '備註', field_type: 'text', options: [] })
+  assert.deepEqual(checkFieldDraft({ name: '支付方式', field_type: 'select', options: [] }, []).field, { name: '支付方式', field_type: 'text', options: [] })
+  assert.deepEqual(checkFieldDraft({ name: '支付方式', field_type: 'select', options: ['現金', ' 現金', '刷卡'] }, []).field.options, ['現金', '刷卡'])
+})
+
+test('確定性萃取（GPT 失敗備援）', () => {
+  assert.deepEqual(extractFieldDraft('幫我加一個備註欄位'), { name: '備註', field_type: 'text', options: [] })
+  assert.deepEqual(extractFieldDraft('新增支付方式欄位，選項有現金、刷卡、Line Pay'), { name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay'] })
+  assert.deepEqual(extractFieldDraft('建立消費地點欄位'), { name: '消費地點', field_type: 'text', options: [] })
+})
+
+test('建欄位指令：收入類直接攔截，不呼叫 AI', async () => {
+  mockOpenAI([])
+  const r = await quiet(() => parseFieldCommand({ text: '幫我加一個收入欄位', apiKey: 'k', existing: [] }))
+  assert.deepEqual([r.status, r.reason, r.message], ['rejected', 'income', FIELD_REJECT_INCOME])
+  assert.equal(mockOpenAI.requests.length, 0)
+})
+
+test('建欄位指令：AI 萃取 → 提案；AI 回傳收入類名稱仍被護欄攔下', async () => {
+  mockOpenAI([{ name: '支付方式', field_type: 'select', options: ['現金', '刷卡'] }])
+  const ok = await quiet(() => parseFieldCommand({ text: '新增支付方式欄位，選項有現金、刷卡', apiKey: 'k', existing: [] }))
+  assert.deepEqual(ok, { status: 'proposal', field: { name: '支付方式', field_type: 'select', options: ['現金', '刷卡'] } })
+  mockOpenAI([{ name: '日期', field_type: 'text', options: [] }])
+  const builtin = await quiet(() => parseFieldCommand({ text: '幫我加一個日期欄位', apiKey: 'k', existing: [] }))
+  assert.equal(builtin.reason, 'builtin')
+})
+
+test('建欄位指令：AI 失敗時改用確定性萃取', async () => {
+  mockOpenAI([undefined])
+  const r = await quiet(() => parseFieldCommand({ text: '幫我加一個備註欄位', apiKey: 'k', existing: [] }))
+  assert.deepEqual(r, { status: 'proposal', field: { name: '備註', field_type: 'text', options: [] } })
+})
+
+test('field-command API：非指令回 400；訪客已滿 3 個 → 上限提示', async () => {
+  process.env.OPENAI_API_KEY ||= 'test-key'
+  await assert.rejects(() => quiet(() => commandHandler({ body: { text: '午餐 150' }, client: null, user: null })), /not_field_command/)
+  mockOpenAI([{ name: '同行者', field_type: 'text', options: [] }])
+  const r = await quiet(() => commandHandler({ body: { text: '新增同行者欄位', customFields: [F_NOTE, F_PAY, F_PLACE] }, client: null, user: null }))
+  assert.equal(r.reason, 'limit')
+})
+
+test('欄位值驗證：單選須為選項之一；文字須出現在原文；欄位名稱前綴去除', () => {
+  assert.deepEqual(extractCustomData({ 支付方式: 'line pay' }, '午餐 150 line pay', FIELDS), { 'f-pay': 'Line Pay' })
+  assert.deepEqual(extractCustomData({ 支付方式: '信用卡' }, '午餐 150 信用卡', FIELDS), {})
+  assert.deepEqual(extractCustomData({ 備註: '請客' }, '拿鐵 70 備註請同事', FIELDS), {})
+  assert.deepEqual(extractCustomData({ 備註: '備註：請同事' }, '拿鐵 70 備註請同事', FIELDS), { 'f-note': '請同事' })
+  assert.deepEqual(extractCustomData({ 不存在: 'x' }, 'x', FIELDS), {})
+})
+
+test('品項名稱不夾帶欄位內容', () => {
+  assert.equal(stripFieldText('午餐刷卡', { 'f-pay': '刷卡' }, FIELDS), '午餐')
+  assert.equal(stripFieldText('拿鐵 備註請同事', { 'f-note': '請同事' }, FIELDS), '拿鐵')
+  assert.equal(stripFieldText('刷卡', { 'f-pay': '刷卡' }, FIELDS), '刷卡')
+})
+
+test('記帳解析：「拿鐵 70 備註請同事」→ custom_data 以欄位 id 為 key', async () => {
+  const r = await parse('拿鐵 70 備註請同事', [{ name: '拿鐵', amount_expr: '70', category: '飲料', custom: { 備註: '請同事' } }])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.custom_data]), [['拿鐵', 70, { 'f-note': '請同事' }]])
+  const prompt = mockOpenAI.requests[0].messages[0].content
+  assert.ok(prompt.includes('[使用者自訂欄位]'))
+  // 決策 B：隱藏欄位（支付方式 is_visible=false）照常注入萃取
+  assert.ok(prompt.includes('支付方式（單選，只能填：現金、刷卡、Line Pay）'))
+})
+
+test('記帳解析：多筆各自萃取；AI 把欄位值混進品項名稱時清掉；選項外的值丟棄', async () => {
+  const r = await parse('午餐150刷卡 晚餐200現金 宵夜80信用卡', [
+    { name: '午餐刷卡', amount_expr: '150', category: '餐飲', custom: { 支付方式: '刷卡' } },
+    { name: '晚餐', amount_expr: '200', category: '餐飲', custom: { 支付方式: '現金' } },
+    { name: '宵夜', amount_expr: '80', category: '餐飲', custom: { 支付方式: '信用卡' } },
+  ])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.custom_data]), [
+    ['午餐', 150, { 'f-pay': '刷卡' }],
+    ['晚餐', 200, { 'f-pay': '現金' }],
+    ['宵夜', 80, {}],
+  ])
+})
+
+test('記帳解析：訪客由前端帶入欄位定義；沒有欄位時 prompt 不含欄位段落', async () => {
+  const g = await parse('午餐 150 刷卡', [{ name: '午餐', amount_expr: '150', category: '餐飲', custom: { 支付方式: '刷卡' } }], { guest: true })
+  assert.deepEqual(g.expenses[0].custom_data, { 'f-pay': '刷卡' })
+  const none = await parse('午餐 150', [{ name: '午餐', amount_expr: '150', category: '餐飲' }], { fields: [] })
+  assert.deepEqual(none.expenses[0].custom_data, {})
+  assert.ok(!mockOpenAI.requests[0].messages[0].content.includes('[使用者自訂欄位]'))
+})
+
+test('決策 C：只保留現存欄位的值（刪除欄位的舊值忽略）', () => {
+  assert.deepEqual(liveCustomData({ 'f-note': '請同事', 'f-deleted': 'x', 'f-pay': '' }, FIELDS), { 'f-note': '請同事' })
+  assert.deepEqual(liveCustomData(null, FIELDS), {})
+})
+
+let fail = 0
+for (const t of tests) {
+  try { await t.fn(); console.log(`✅ ${t.name}`) }
+  catch (e) { fail++; console.log(`❌ ${t.name}\n   ${e.message}`) }
+}
+console.log(`\n${tests.length - fail}/${tests.length} 通過`)
+process.exitCode = fail ? 1 : 0
