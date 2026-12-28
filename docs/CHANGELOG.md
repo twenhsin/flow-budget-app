@@ -2,6 +2,15 @@
 
 ## 2026-12-28
 
+### 帳號設定（Supabase 直接修改，無程式碼變更）
+- 測試帳號 `wenhsin520@gmail.com` 設為無限額度：`user_quota.is_unlimited = true`（於 SQL Editor 執行，已以 `returning` 確認）。與 `wenhsin600@gmail.com` 在資料表層級相同；600 另有 `composables/useQuota.ts` 的程式碼白名單
+- 收回方式：`update user_quota set is_unlimited = false where user_id = '<該帳號 id>'`
+
+### 已知問題
+- **訪客試用時間在登入時被合併，新帳號可能一註冊就「已過期」**：`useQuota.ts` 的 `mergeQuotaOnLogin()` 會把同一瀏覽器 localStorage 的 `demo_first_used_at` 與 DB 的 `first_used_at` 取較早者。若使用者（例如面試官）先以訪客身分試用、超過 30 天後才註冊，一登入即被 `checkQuota()` 判定 `expired`，即使實際使用次數為 0。實例：`wenhsin520@gmail.com` 帳號建立於 2026-12-28，`first_used_at` 卻為 2026-04-06（來自該瀏覽器 4 月的訪客試用）。待決定修正方向（例如：訪客試用已過期時，登入後以註冊時間重新起算）
+- **🔴 額度只在前端檢查，可直接呼叫 API 繞過**：`checkQuota()`／`incrementQuota()` 只在 `pages/*.vue` 呼叫，`server/api/parse-entry`、`query-expenses`、`analyze-receipt`、`suggest-category` 皆未驗證額度，直接打 API 即可無限次使用並消耗 OpenAI 費用。開放更多測試者前需在 server 端補檢查（與 token 成本策略一併討論）
+- **橫幅文案與實際規則不一致**：`components/QuotaBanner.vue` 寫「每日使用AI次數共計10次」，但 `useQuota.ts` 實際為「自首次使用起 30 天內共 10 次」（`QUOTA_MAX = 10`、`QUOTA_DAYS = 30`），不會每日重置
+
 ### AI 核心重構｜步驟 B：意圖路由 Prompt 改寫
 - **新增 `server/utils/queryRouter.ts`**：`routeQuery()`（呼叫 GPT，`temperature: 0`＋JSON mode）、`normalizeRouterOutput()`（未知值退回安全預設、類別不存在降級為關鍵字、`matchedItems` 必須來自真實帳本）、`routerToPlan()`
 - **`promptBuilder.ts` 新增 `buildQueryRouterPrompt()`**：廢除 12 類例句表與「禁止語意推斷」規則，改為先選 4 個 Action、再描述使用者想看的結果選版型；帶入真實類別＋90 天 Top 50 品項。新增 `getGuestFrequentItems()` 供訪客使用
