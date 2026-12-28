@@ -1,0 +1,332 @@
+import { fmtDate, TW_MS } from './queryDates'
+
+/**
+ * 查帳計算引擎（Skills/product/query-action-library.md「計算交給程式」）
+ * 先取出日期範圍內的紀錄，再以同一套 JS 邏輯計算 12 種呈現版型所需數據。
+ * 訪客（localStorage 紀錄）與登入者（Supabase）只差在 RowSource，計算完全共用。
+ */
+
+export interface ExpenseRow {
+  id: string
+  name: string
+  amount: number
+  category: string
+  created_at: string
+}
+
+export interface QueryFilter {
+  type: string // 'category' | 'nameKeyword'
+  value: string
+  expandedKeywords?: string[]
+}
+
+export interface QueryPlan {
+  queryType: string // 呈現版型（effective queryType）
+  queryItems: QueryFilter[]
+  topN: number
+  dateFrom: string // YYYY-MM-DD（含）
+  dateTo: string // YYYY-MM-DD（不含）
+  compareFrom?: string // YYYY-MM-DD（含）
+  compareToDate?: string // YYYY-MM-DD（不含）
+}
+
+/** 取出 [from, toExclusive) 範圍內的紀錄，依 created_at 由新到舊 */
+export type RowSource = (from: string, toExclusive: string) => Promise<ExpenseRow[]>
+
+type Trend = { label: string; value: number }[]
+interface KeywordStat {
+  keyword: string
+  keywordTotal: number
+  keywordCategory: string
+  categoryTotal: number
+  grandTotal: number
+  ratioOfGrand: number
+  ratioOfCategory: number
+  items: ExpenseRow[]
+}
+
+const byCreatedDesc = (a: ExpenseRow, b: ExpenseRow) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+
+// ─── 資料來源 ─────────────────────────────────────────────────────────────────
+
+/** 訪客：前端傳入的 localStorage 紀錄 */
+export function guestRowSource(guestExpenses: ExpenseRow[]): RowSource {
+  return async (from, toExclusive) => guestExpenses
+    .filter((r) => {
+      const d = r.created_at.slice(0, 10)
+      return d >= from && d < toExclusive
+    })
+    .sort(byCreatedDesc)
+}
+
+const PAGE_SIZE = 1000 // Supabase 單次回傳上限，超過需分頁
+
+/** 登入者：Supabase expenses（分頁取完整範圍，避免長區間被 1000 筆上限截斷） */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function dbRowSource(client: any, userId: string): RowSource {
+  return async (from, toExclusive) => {
+    const rows: ExpenseRow[] = []
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const { data, error } = await client
+        .from('expenses')
+        .select('id, name, amount, category, created_at')
+        .eq('user_id', userId)
+        .gte('created_at', from)
+        .lt('created_at', toExclusive)
+        .order('created_at', { ascending: false })
+        .range(offset, offset + PAGE_SIZE - 1)
+      if (error) {
+        console.error('[queryExecutor] Supabase 查詢失敗:', error)
+        throw createError({ statusCode: 500, message: error.message })
+      }
+      rows.push(...(data ?? []))
+      if (!data || data.length < PAGE_SIZE) return rows
+    }
+  }
+}
+
+// ─── 計算工具 ─────────────────────────────────────────────────────────────────
+
+const sumAmount = (arr: { amount: number }[]) => arr.reduce((s, r) => s + r.amount, 0)
+
+const keywordsOf = (q: QueryFilter) =>
+  Array.isArray(q.expandedKeywords) && q.expandedKeywords.length > 0 ? q.expandedKeywords : [q.value]
+
+/** category 精準比對；其餘以品項名稱包含任一關鍵字（不分大小寫）比對 */
+const matchesFilter = (r: ExpenseRow, q: QueryFilter) => {
+  if (q.type === 'category') return r.category === q.value
+  const name = r.name.toLowerCase()
+  return keywordsOf(q).some(kw => name.includes(kw.toLowerCase()))
+}
+
+const pct = (part: number, whole: number) => whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0
+
+const groupByWeeks = (allItems: ExpenseRow[]) => {
+  const weeks: Record<string, { items: ExpenseRow[]; from: string; to: string }> = {}
+  for (const item of allItems) {
+    const d = new Date(item.created_at)
+    const dow = d.getDay()
+    const monday = new Date(d)
+    monday.setDate(d.getDate() - (dow === 0 ? 6 : dow - 1))
+    const key = fmtDate(monday)
+    const sunday = new Date(monday)
+    sunday.setDate(monday.getDate() + 6)
+    if (!weeks[key]) weeks[key] = { items: [], from: fmtDate(monday), to: fmtDate(sunday) }
+    weeks[key].items.push(item)
+  }
+  return Object.entries(weeks).sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => ({
+    label: v.from.slice(5),
+    from: v.from,
+    to: v.to,
+    total: sumAmount(v.items),
+  }))
+}
+
+const groupByDays = (allItems: ExpenseRow[]) => {
+  const days: Record<string, number> = {}
+  for (const item of allItems) {
+    const key = item.created_at.slice(0, 10)
+    days[key] = (days[key] ?? 0) + item.amount
+  }
+  return Object.entries(days).sort(([a], [b]) => a.localeCompare(b)).map(([date, total]) => ({ date, total }))
+}
+
+const groupByCat = (allItems: ExpenseRow[]) => {
+  const totals: Record<string, number> = {}
+  for (const item of allItems) totals[item.category] = (totals[item.category] ?? 0) + item.amount
+  return totals
+}
+
+const computeTopN = (allItems: ExpenseRow[], n: number) => {
+  const sortedItems = [...allItems].sort((a, b) => b.amount - a.amount).slice(0, n)
+  const catTotals: Record<string, number> = {}
+  const catItemsMap: Record<string, ExpenseRow[]> = {}
+  for (const r of allItems) {
+    catTotals[r.category] = (catTotals[r.category] ?? 0) + r.amount
+    if (!catItemsMap[r.category]) catItemsMap[r.category] = []
+    catItemsMap[r.category].push(r)
+  }
+  const sortedCats = Object.entries(catTotals)
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, n)
+    .map(([cat, total]) => ({ cat, total }))
+  // All items in the top category, sorted by date descending
+  const topCatItems = sortedCats.length > 0 ? [...(catItemsMap[sortedCats[0].cat] ?? [])].sort(byCreatedDesc) : []
+  return { topItems: sortedItems, topCategories: sortedCats, topCategoryItems: topCatItems }
+}
+
+/** 星期一～日加總（台灣時區星期） */
+const weekdayTrend = (rows: ExpenseRow[]): Trend => {
+  const arr = Array(7).fill(0)
+  for (const r of rows) {
+    const twDow = new Date(new Date(r.created_at).getTime() + TW_MS).getUTCDay()
+    arr[(twDow + 6) % 7] += r.amount
+  }
+  return ['週一', '週二', '週三', '週四', '週五', '週六', '週日'].map((label, i) => ({ label, value: arr[i] }))
+}
+
+/** 單一關鍵字在範圍內的金額、主要類別與佔比 */
+const keywordStat = (q: QueryFilter, allInRange: ExpenseRow[], grandTotal: number): KeywordStat => {
+  const kItems = allInRange.filter(r => matchesFilter(r, q))
+  const kTotal = sumAmount(kItems)
+  let kCategory = ''
+  let kCategoryTotal = 0
+  if (kItems.length > 0) {
+    const catCounts: Record<string, number> = {}
+    for (const r of kItems) catCounts[r.category] = (catCounts[r.category] ?? 0) + 1
+    kCategory = Object.entries(catCounts).sort(([, a], [, b]) => b - a)[0][0]
+    kCategoryTotal = sumAmount(allInRange.filter(r => r.category === kCategory))
+  }
+  return {
+    keyword: q.value,
+    keywordTotal: kTotal,
+    keywordCategory: kCategory,
+    categoryTotal: kCategoryTotal,
+    grandTotal,
+    ratioOfGrand: pct(kTotal, grandTotal),
+    ratioOfCategory: pct(kTotal, kCategoryTotal),
+    items: kItems,
+  }
+}
+
+// ─── 主流程 ───────────────────────────────────────────────────────────────────
+
+export async function executeQuery(plan: QueryPlan, getRows: RowSource) {
+  const { queryType, queryItems, topN, dateFrom, dateTo, compareFrom, compareToDate } = plan
+  const isAnalysisType = queryType.startsWith('analysis_')
+
+  // Range type for analysis_full trend data
+  const diffDays = Math.round((new Date(dateTo).getTime() - new Date(dateFrom).getTime()) / (1000 * 60 * 60 * 24))
+  const rangeType: 'week' | 'month' | 'year' = diffDays <= 7 ? 'week' : diffDays <= 35 ? 'month' : 'year'
+  const computeAfTrend = (kItems: ExpenseRow[]): Trend => {
+    if (rangeType === 'week') return weekdayTrend(kItems)
+    if (rangeType === 'month') {
+      const arr = Array(4).fill(0)
+      for (const r of kItems) {
+        const day = new Date(r.created_at).getDate()
+        arr[Math.min(Math.floor((day - 1) / 7), 3)] += r.amount
+      }
+      return ['第1週', '第2週', '第3週', '第4週'].map((label, i) => ({ label, value: arr[i] }))
+    }
+    const arr = Array(12).fill(0)
+    for (const r of kItems) arr[new Date(r.created_at).getMonth()] += r.amount
+    return ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'].map((label, i) => ({ label, value: arr[i] }))
+  }
+
+  const allInRange = await getRows(dateFrom, dateTo)
+  const prevAll = compareFrom && compareToDate && (isAnalysisType) ? await getRows(compareFrom, compareToDate) : []
+
+  let items: ExpenseRow[] = []
+  const groups: { label: string; total: number; items: ExpenseRow[] }[] = []
+  let topItems: ExpenseRow[] = []
+  let topCategories: { cat: string; total: number }[] = []
+  let topCategoryItems: ExpenseRow[] = []
+  let compareItems: ExpenseRow[] = []
+  let analysisWeeks: { label: string; total: number; from: string; to: string }[] = []
+  let analysisDays: { date: string; total: number }[] = []
+  let analysisPeakDay: { date: string; total: number } | null = null
+  let analysisValleyDay: { date: string; total: number } | null = null
+  let analysisCategoryChanges: { cat: string; current: number; prev: number; diff: number }[] = []
+  let compareTrendData: Trend = []
+  let compareTotal = 0
+  let grandTotal = 0
+  const ratioItems: KeywordStat[] = []
+  const fullItems: (KeywordStat & { compareTotal: number; trendData: Trend; compareChange: number; compareTrend: 'up' | 'down' | 'same' })[] = []
+
+  if (queryType === 'top_n') {
+    items = [...allInRange].sort((a, b) => b.amount - a.amount)
+    ;({ topItems, topCategories, topCategoryItems } = computeTopN(items, topN))
+  }
+  else if (queryType === 'analysis_ratio') {
+    grandTotal = sumAmount(allInRange)
+    for (const q of queryItems) ratioItems.push(keywordStat(q, allInRange, grandTotal))
+  }
+  else if (queryType === 'analysis_full') {
+    grandTotal = sumAmount(allInRange)
+    for (const q of queryItems) {
+      const { items: kItems, ...stat } = keywordStat(q, allInRange, grandTotal)
+      const kCompareTotal = sumAmount(prevAll.filter(r => matchesFilter(r, q)))
+      const change = stat.keywordTotal - kCompareTotal
+      fullItems.push({
+        ...stat,
+        compareTotal: kCompareTotal,
+        trendData: computeAfTrend(kItems),
+        compareChange: change,
+        compareTrend: change > 0 ? 'up' : change < 0 ? 'down' : 'same',
+        items: kItems,
+      })
+    }
+  }
+  else if (isAnalysisType) {
+    // 分析類以時間正序排列
+    items = [...allInRange].reverse()
+    compareItems = [...prevAll].reverse()
+  }
+  else if (queryItems.length > 0) {
+    // 每個 query 獨立過濾
+    for (const q of queryItems) {
+      const qItems = allInRange.filter(r => matchesFilter(r, q))
+      groups.push({ label: q.value, total: sumAmount(qItems), items: qItems })
+    }
+    // 去重合並成 items（供 total/list/ranking/monthly 模式使用）
+    const seen = new Set<string>()
+    items = groups.flatMap(g => g.items).filter((r) => {
+      if (seen.has(r.id)) return false
+      seen.add(r.id)
+      return true
+    })
+  }
+  else {
+    // 無關鍵字：取日期範圍內全部
+    items = allInRange
+  }
+
+  const total = sumAmount(items)
+
+  // Analysis computations
+  if (queryType === 'analysis_trend') {
+    analysisWeeks = groupByWeeks(items)
+  }
+  else if (queryType === 'analysis_peak') {
+    analysisDays = groupByDays(items)
+    if (analysisDays.length > 0) {
+      analysisPeakDay = analysisDays.reduce((a, b) => a.total > b.total ? a : b)
+      const nonZero = analysisDays.filter(d => d.total > 0)
+      if (nonZero.length > 0) analysisValleyDay = nonZero.reduce((a, b) => a.total < b.total ? a : b)
+    }
+  }
+  else if (queryType === 'analysis_compare' || queryType === 'analysis_category_change') {
+    compareTotal = sumAmount(compareItems)
+    const currentCats = groupByCat(items)
+    const prevCats = groupByCat(compareItems)
+    const allCats = new Set([...Object.keys(currentCats), ...Object.keys(prevCats)])
+    analysisCategoryChanges = [...allCats].map(cat => ({
+      cat,
+      current: currentCats[cat] ?? 0,
+      prev: prevCats[cat] ?? 0,
+      diff: (currentCats[cat] ?? 0) - (prevCats[cat] ?? 0),
+    })).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))
+    // 週比較：計算當前期每日趨勢
+    if (rangeType === 'week') compareTrendData = weekdayTrend(items)
+  }
+
+  return {
+    total,
+    items,
+    groups,
+    topItems,
+    topCategories,
+    topCategoryItems,
+    compareTotal,
+    analysisWeeks,
+    analysisDays,
+    analysisPeakDay,
+    analysisValleyDay,
+    analysisCategoryChanges,
+    grandTotal,
+    ratioItems,
+    fullItems,
+    rangeType,
+    compareTrendData,
+  }
+}

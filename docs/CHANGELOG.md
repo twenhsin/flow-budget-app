@@ -1,5 +1,16 @@
 # Filo 開發進度紀錄
 
+## 2026-12-28
+
+### AI 核心重構｜步驟 A：query-expenses 模組拆分（行為不變）
+- `server/api/query-expenses.post.ts` 897 → 約 300 行，只負責串流程；GPT 解析段落原樣保留
+- 新增 `server/utils/queryDates.ts`：台灣時區日曆與相對日期對照表
+- 新增 `server/utils/queryExecutor.ts`：12 種版型的計算引擎。**訪客與登入者合併為同一套 JS 計算**（原本兩套重複邏輯，約 450 行），差別只在資料來源 `guestRowSource`／`dbRowSource`
+- `dbRowSource` 分頁取資料，避免長區間（如「今年」）被 Supabase 單次 1000 筆上限截斷
+- 新增 `scripts/eval/`：新舊等價測試（`query-equivalence.mjs`，以 git 版本為 baseline、模擬 GPT 與 DB，不呼叫 OpenAI）＋測試帳本與案例
+- **驗證**：等價測試 32 項（16 案例 × 登入／訪客）不一致 0；登入者 16 項逐欄完全一致；訪客 7 項僅排序不同（見下）；分頁測試 2500 筆全數取回；`npm run build` 通過
+- **唯一行為差異**：訪客的 top_n／分析類 `items` 與同額類別排序，改為與登入者相同（原本沿用 localStorage 寫入順序），數值不變
+
 ## 2026-12-26
 
 ### AI 核心重構｜第一階段：共用上下文組裝器＋類別修正記憶閉環
