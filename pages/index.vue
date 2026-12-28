@@ -131,6 +131,10 @@ interface QueryResult {
   groups: any[]
   dateFrom: string
   dateTo: string
+  // 反問與推理欄位整包交給 query-result.vue 渲染
+  action?: string
+  summary_text?: string | null
+  clarification?: { question: string; options: { label: string; refined_query: string }[] } | null
 }
 const queryResult = useState<QueryResult | null>('queryResult', () => null)
 

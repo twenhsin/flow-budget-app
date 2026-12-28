@@ -11,10 +11,29 @@
     <template v-else>
       <!-- Header -->
       <div class="qr-header">
-        <div class="qr-title" v-html="result.title" />
-        <div class="qr-sub">{{ formattedRange }}</div>
+        <template v-if="isClarification">
+          <div class="qr-title">{{ result.clarification!.question }}</div>
+          <div class="qr-sub">選一個最接近的意思，或在下方重新輸入</div>
+        </template>
+        <template v-else>
+          <div class="qr-title" v-html="result.title" />
+          <div class="qr-sub">{{ formattedRange }}</div>
+        </template>
       </div>
       <div class="qr-scroll">
+      <!-- 低信心反問：追問句已在 header，這裡只放快捷選項 -->
+      <div v-if="isClarification" class="qr-clarify">
+        <button
+          v-for="opt in result.clarification!.options"
+          :key="opt.refined_query"
+          class="qr-chip"
+          :disabled="isLoading"
+          @click="runQuery(opt.refined_query)"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+      <template v-else>
       <!-- Summary area -->
       <div v-if="result.queryType !== 'top_n' && result.queryType !== 'analysis_compare' && result.queryType !== 'analysis_category_change' && result.queryType !== 'analysis_ratio' && result.queryType !== 'analysis_full' && result.queryType !== 'analysis_peak'" class="qr-total">
         <span class="qr-total-label">總計</span>
@@ -201,6 +220,12 @@
           <circle v-for="(pt, pIdx) in cmpTrendPts()" :key="pIdx" :cx="pt.x" :cy="pt.y" r="2.5" style="fill:#E07A4F" />
           <text v-for="(d, lIdx) in (result.compareTrendData ?? [])" :key="'x'+lIdx" :x="AF_SVG_L + (lIdx / ((result.compareTrendData?.length ?? 1) - 1)) * AF_SVG_CW" :y="AF_SVG_H - 3" text-anchor="middle" font-size="8" fill="var(--text-soft)">{{ d.label }}</text>
         </svg>
+      </div>
+
+      <!-- 推理總結：AI 觀察句＋後端計算的金額說明 -->
+      <div v-if="result.action === 'reasoning_analysis' && result.summary_text" class="qr-insight">
+        <span class="qr-insight-label">AI 觀察</span>
+        <p class="qr-insight-text">{{ result.summary_text }}</p>
       </div>
 
       <!-- Content -->
@@ -501,6 +526,7 @@
         </div>
       </template>
     </div>
+      </template><!-- end v-else clarification -->
       </div><!-- end qr-scroll -->
     </template><!-- end v-else result -->
 
@@ -623,6 +649,10 @@ interface QueryResult {
   }[]
   rangeType?: 'week' | 'month' | 'year'
   compareTrendData?: { label: string; value: number }[]
+  // 新增欄位（Skills/product/query-action-library.md 第四節）
+  action?: 'structured_query' | 'reasoning_analysis' | 'needs_clarification' | 'out_of_scope'
+  summary_text?: string | null
+  clarification?: { question: string; options: { label: string; refined_query: string }[] } | null
 }
 
 const result = useState<QueryResult>('queryResult', () => ({
@@ -636,6 +666,8 @@ const result = useState<QueryResult>('queryResult', () => ({
 }))
 
 const hasResult = computed(() => result.value.dateFrom !== '')
+const isClarification = computed(() =>
+  result.value.action === 'needs_clarification' && (result.value.clarification?.options?.length ?? 0) > 0)
 
 const inputValue = ref('')
 const isLoading = ref(false)
@@ -682,8 +714,10 @@ const refreshRemaining = async () => {
   quotaRemaining.value = (q.remaining !== null && q.remaining <= 3) ? q.remaining : null
 }
 
-const handleSubmit = async () => {
-  const q = inputValue.value.trim()
+const handleSubmit = () => runQuery(inputValue.value.trim())
+
+// 輸入列與反問快捷選項共用（選項帶入 refined_query）
+const runQuery = async (q: string) => {
   if (!q || isLoading.value) return
   stopVoice()
 
@@ -1101,6 +1135,63 @@ const monthlyBars = computed(() => {
   font-size: var(--size-label);
   color: var(--text-soft);
   letter-spacing: 0.04em;
+}
+
+/* 推理總結（透明背景，與總計區同屬總結區） */
+.qr-insight {
+  padding: 0 24px 24px;
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+.qr-insight-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--size-label);
+  font-weight: 500;
+  color: var(--accent);
+  letter-spacing: 0.04em;
+}
+
+.qr-insight-text {
+  margin: 0;
+  font-size: var(--size-label);
+  line-height: 1.6;
+  color: var(--text);
+}
+
+/* 低信心反問：pill 快捷選項 */
+.qr-clarify {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 24px;
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+.qr-chip {
+  padding: 8px 16px;
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-family: 'Noto Sans TC', sans-serif;
+  font-size: var(--size-label);
+  color: var(--accent);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.qr-chip:hover,
+.qr-chip:active {
+  background: rgba(224, 122, 79, 0.1);
+}
+
+.qr-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Total */

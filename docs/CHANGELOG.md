@@ -2,6 +2,17 @@
 
 ## 2026-12-28
 
+### AI 核心重構｜步驟 D：反問氣泡與推理總結（前端）
+- **`pages/query-result.vue`**：
+  - `needs_clarification`：header 改顯示追問句，下方渲染 2～3 個 pill 快捷選項（`.qr-clarify`／`.qr-chip`），點擊以 `refined_query` 重新查詢；保底的本月總額資料在反問時不顯示
+  - `reasoning_analysis`：總計區下方新增「AI 觀察」區塊（`.qr-insight`）顯示 `summary_text`
+  - `handleSubmit` 拆出 `runQuery(q)`，輸入列與快捷選項共用；`QueryResult` 型別補 `action`／`summary_text`／`clarification`
+  - 樣式全部引用 token（`--size-label`、`--radius-pill`、`--surface`、`--border-accent`、`--accent`），背景透明、間距 24px，符合 CLAUDE.md 4.5 鎖定規則
+- **`pages/index.vue`**：`QueryResult` 型別補上新欄位；回應整包存入共用狀態後導向查詢結果頁渲染（首頁不另做 UI）
+- **`server/utils/queryReasoner.ts`**：`summary_text` 的 AI 觀察句與金額句之間補句號
+- **檢查**：`scan-hardcoded-values.js` 違規數不變（Hex 34／RGBA 57／字級 25），僅新增 1 筆白名單（chip hover 淡色染，W2）；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤；推理確定性測試 13/13；以 dev server 實打 API 確認反問、推理、一般查詢三種回應資料正確
+- **待 Kelly 目視驗收**：反問選項與「AI 觀察」區塊在手機寬度的排版
+
 ### AI 核心重構｜步驟 C：慢車道推理模式（後端）
 - **新增 `server/utils/queryReasoner.ts`**：`reasoning_analysis` 時撈本期＋前一期精簡明細（`代號 | MM/DD | 品項 | 類別 | $金額`，上限 150 筆、前期最多 50），第二次呼叫 GPT-4o（`temperature: 0`、JSON mode）判斷 include／exclude 並回傳代號與理由
 - **金額全部由 server 計算**：include 依 id 加總；exclude 從整個本期總額扣除。結果填入既有 `list`／`total` 版型欄位，`query-result.vue` 不需修改即可顯示

@@ -69,7 +69,11 @@
 | `clarification` | 反問時的 `{ question, options: [{ label, refined_query }] }`，其餘為 `null` |
 | `reasoning_meta` | 推理模式的 `{ mode, analyzed, totalInPeriod, truncated }`，其餘或降級時為 `null` |
 
-> 過渡行為（步驟 D 完成前）：`needs_clarification` 先回傳本月總額並附 `clarification`，畫面不會空白。`summary_text` 已由後端回傳，前端顯示待步驟 D 一併處理。
+**前端呈現（`pages/query-result.vue`）**：
+- `needs_clarification`：header 顯示追問句（取代標題與日期），下方顯示 2～3 個 pill 選項；點擊即以該選項的 `refined_query` 重新查詢（與輸入列共用 `runQuery()`）。後端仍附本月總額資料作為保底，但反問時不顯示。
+- `reasoning_analysis`：總計區下方顯示「AI 觀察」＋`summary_text`，明細與總額沿用 `list`／`total` 版型。
+- 首頁（`pages/index.vue`）不另外渲染：回應整包存入共用狀態 `queryResult` 後導向查詢結果頁，兩個入口行為一致。
+- 樣式規範見 `Skills/dev/design-system.md` 第三節。
 
 以下為原規劃的理想結構，作為新增欄位語意的參考：
 
@@ -111,3 +115,4 @@
 - **2026-12-26**：建立初版 `Skills/product/query-action-library.md`，廢除 12 類死板例句表，改為四大核心 Action 路由、快慢車道雙軌推理（支援「額外消費」排除與辨識）及低信心澄清反問架構。
 - **2026-12-28**：依 Kelly 決策更新兩項：①回傳格式改為「新增不取代」，`queryType` 定位為呈現版型（第一節第 4 點、第四節）；②拉高反問門檻，單一關鍵字（如「咖啡」）直接查本月，僅指代不明或主觀詞無從推斷才反問（第一節第 3 點、第二節）。同步記錄步驟 B 實作：時間代號由 `resolveTimeRange()` 換算、跨期比較屬 `structured_query`、`matchedItems` 以 90 天 Top 50 驗證（第三節第 2、3 點）。路由 Eval 20 題連續三輪全數通過。
 - **2026-12-28**：步驟 C 慢車道推理落地，第三節第 1 點補「實作規則」（短代號、150 筆分配、金額與總結數字來源、結構驗證、降級、問題放 user 訊息）；第四節新增 `reasoning_meta` 欄位。推理 Eval 5 題連續三輪全數通過。
+- **2026-12-28**：步驟 D 前端呈現落地，第四節以「前端呈現」取代過渡行為說明（反問 header＋pill 選項、推理「AI 觀察」區塊、首頁經共用狀態交由查詢結果頁渲染）。

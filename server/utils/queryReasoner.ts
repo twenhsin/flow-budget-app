@@ -130,7 +130,8 @@ export async function runReasoning(opts: {
     rows,
     total,
     picked: picked.map(p => ({ id: p.row.id, reason: p.reason })),
-    summaryText: [aiSummary, facts + scope].filter(Boolean).join(' '),
+    // 觀察句補句號再接金額句（畫面上兩句連續顯示）
+    summaryText: [aiSummary && !/[。！？.!?]$/.test(aiSummary) ? `${aiSummary}。` : aiSummary, `${facts}${scope}。`].filter(Boolean).join(''),
     meta: { analyzed: cur, totalInPeriod, truncated },
   }
 }
