@@ -156,6 +156,61 @@ export function splitFieldDisplay(data: unknown, fields: CustomField[]): FieldDi
   return out
 }
 
+// ─── 單選選項的常用簡稱 ────────────────────────────────────────────────────────
+
+// 同義說法群組（比對時忽略大小寫與空白）：命中群組內任一說法，就對齊到使用者設定的選項
+const OPTION_ALIAS_GROUPS = [
+  ['信用卡', '刷卡', '刷信用卡'],
+  ['現金', '付現'],
+  ['街口', '街口支付'],
+  ['linepay', 'line pay'],
+  ['applepay', 'apple pay'],
+  ['台灣pay', 'taiwanpay'],
+  ['悠遊付', '悠遊卡'],
+]
+const keyOf = (s: string) => String(s ?? '').replace(/\s+/g, '').toLowerCase()
+
+/** 選項的所有比對鍵：原文、去掉「支付／付款」字尾（剩 2 字以上）、所屬同義群組的其他說法 */
+export function optionKeys(option: string): string[] {
+  const base = keyOf(option)
+  const keys = new Set([base])
+  const short = base.replace(/(支付|付款)$/, '')
+  if (short !== base && [...short].length >= 2) keys.add(short)
+  for (const group of OPTION_ALIAS_GROUPS) {
+    const g = group.map(keyOf)
+    if (g.some(k => keys.has(k))) g.forEach(k => keys.add(k))
+  }
+  return [...keys]
+}
+
+/** 值（或其常用簡稱）對齊到選項原文：「街口」→「街口支付」、「信用卡」→「刷卡」、「LinePay」→「Line Pay」；對不到回傳 null */
+export function matchOption(value: string, options: string[]): string | null {
+  const k = keyOf(value)
+  if (!k) return null
+  return options.find(o => keyOf(o) === k) ?? options.find(o => optionKeys(o).includes(k)) ?? null
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** 比對鍵 → 允許字間有空白、不分大小寫的 regex 片段（「linepay」可命中「Line Pay」） */
+export const optionKeyPattern = (key: string) => [...key].map(escapeRe).join('\\s*')
+
+/**
+ * 品項頭尾連寫的單選選項（「沙士街口」「街口沙士」）：回傳 { option, rest }，rest 為剝離後的品項；
+ * 只看頭尾、剝離後至少留 2 字（「現金卡」不拆成「卡」），避免誤拆品項中間的字
+ */
+export function findOptionAtEdge(name: string, options: string[]): { option: string; rest: string } | null {
+  const candidates = options.flatMap(o => optionKeys(o).map(k => ({ o, k }))).sort((a, b) => b.k.length - a.k.length)
+  for (const { o, k } of candidates) {
+    const p = optionKeyPattern(k)
+    for (const re of [new RegExp(`^\\s*${p}[\\s:：,，、]*`, 'i'), new RegExp(`[\\s:：,，、]*${p}\\s*$`, 'i')]) {
+      const rest = name.replace(re, '').trim()
+      if ([...rest].length >= 2 && rest !== name.trim()) return { option: o, rest }
+    }
+  }
+  return null
+}
+
 /** 只保留現存欄位的值（決策 C：刪除欄位後舊值留在資料庫，但畫面與 AI 一律忽略） */
 export function liveCustomData(data: unknown, fields: Pick<CustomField, 'id'>[]): Record<string, string> {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return {}

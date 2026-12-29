@@ -38,13 +38,21 @@ export function mockClient(tables, user) {
   }
 }
 
-/** 模擬 OpenAI chat completions：依序回傳指定的 JSON 內容；請求內容記錄於 mockOpenAI.requests */
+/**
+ * 模擬 OpenAI chat completions：依序回傳指定的 JSON 內容；請求內容記錄於 mockOpenAI.requests
+ * 傳入 mockOpenAI.error(429, 'insufficient_quota') 可模擬 API 錯誤（例如額度用完）
+ */
 export function mockOpenAI(contents) {
   const queue = [...contents]
   mockOpenAI.requests = []
-  globalThis.fetch = async (_url, init) => (mockOpenAI.requests.push(JSON.parse(init?.body ?? '{}')), {
-    ok: true,
-    status: 200,
-    text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(queue.shift()) } }] }),
-  })
+  globalThis.fetch = async (_url, init) => {
+    mockOpenAI.requests.push(JSON.parse(init?.body ?? '{}'))
+    const next = queue.shift()
+    if (next?.[MOCK_ERROR]) {
+      return { ok: false, status: next.status, text: async () => JSON.stringify({ error: { code: next.code } }) }
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(next) } }] }) }
+  }
 }
+const MOCK_ERROR = Symbol('mockOpenAIError')
+mockOpenAI.error = (status, code = '') => ({ [MOCK_ERROR]: true, status, code })

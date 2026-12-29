@@ -30,7 +30,7 @@
           :placeholder="isQuerying ? 'AI 分析中...' : currentPlaceholder"
           :disabled="isQuerying"
           enterkeyhint="done"
-          @keydown.enter="handleSubmit"
+          @keydown.enter="!isComposingEnter($event) && handleSubmit()"
         >
         <button class="add-btn" :disabled="!inputValue.trim() || isQuerying" @click="handleSubmit">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -77,12 +77,13 @@
 import type { HomeTab } from '~/types'
 import { getGuestExpenses } from '~/composables/useGuestExpenses'
 import { getGuestCustomFields } from '~/composables/useCustomFields'
+import { isComposingEnter } from '~/utils/keyboard'
 import { checkFieldDraft, detectFieldCommand, detectFieldIntent, isIncomeLike, type FieldCommandResult } from '~/constants/customFields'
 
 definePageMeta({ layout: 'default' })
 
 const user = useSupabaseUser()
-const { clearRecords, addRecord, parseTextEntry, parseTextEntryAI } = useRecords()
+const { clearRecords, addRecord, parseTextEntry, parseTextEntryAI, parseDegraded } = useRecords()
 const { categories } = useUserCategories()
 const { checkQuota, incrementQuota } = useQuota()
 const { customFields, load: loadCustomFields, proposeField, applyFieldCommand, pendingFieldDraft, fieldToast } = useCustomFields()
@@ -224,8 +225,8 @@ const handleSubmit = async () => {
     clearRecords()
     try {
       for (const r of await parseTextEntryAI(val)) addRecord(r)
-      // 整批解析只扣 1 次額度（與 record.vue／records.vue 一致；原本首頁記帳漏扣）
-      await incrementQuota()
+      // 整批解析只扣 1 次額度（與 record.vue／records.vue 一致；原本首頁記帳漏扣）；AI 不可用的降級解析不扣
+      if (!parseDegraded.value) await incrementQuota()
     }
     catch (e: unknown) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

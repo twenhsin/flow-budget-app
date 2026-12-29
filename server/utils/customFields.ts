@@ -4,7 +4,11 @@ import {
   FIELD_NAME_MAX,
   FIELD_REJECT_INCOME,
   FIELD_VALUE_MAX,
+  findOptionAtEdge,
   isIncomeLike,
+  matchOption,
+  optionKeyPattern,
+  optionKeys,
   MAX_CUSTOM_FIELDS,
   type CustomField,
   type CustomFieldDraft,
@@ -63,7 +67,7 @@ const compact = (s: string) => normalizeEntry(s).replace(/\s+/g, '').toLowerCase
 
 /**
  * AI 輸出的 custom（key 為欄位名稱）→ custom_data（key 為欄位 id）
- * - 單選：必須是選項之一（忽略大小寫與空白），否則丟棄
+ * - 單選：必須是選項之一（忽略大小寫與空白，接受常用簡稱：「街口」→「街口支付」），否則丟棄
  * - 文字：必須出現在使用者原文中，否則丟棄（防止 AI 編造備註）
  */
 export function extractCustomData(aiCustom: unknown, input: string, fields: CustomField[]): Record<string, string> {
@@ -77,7 +81,7 @@ export function extractCustomData(aiCustom: unknown, input: string, fields: Cust
     const value = raw.trim().replace(new RegExp(`^${f.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[:：]?\\s*`), '').trim().slice(0, FIELD_VALUE_MAX)
     if (!value) continue
     if (f.field_type === 'select') {
-      const hit = f.options.find(o => compact(o) === compact(value))
+      const hit = matchOption(value, f.options)
       if (hit) out[f.id] = hit
     }
     else if (compact(input).includes(compact(value))) {
@@ -95,21 +99,57 @@ const LEAD_BUY_SHORT_RE = /^買\s*(?=\S{3,})/
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
- * 品項名稱不應夾帶欄位內容（「午餐刷卡」→「午餐」、「拿鐵備註請同事」→「拿鐵」、「在momo購買掃地機器人」→「掃地機器人」）
- * 只移除本筆實際萃取到的值與欄位名稱（連同前面的介系詞）；本筆有萃取到欄位值時才清句首購買動詞；
+ * AI 沒填、但品項頭尾連寫了單選選項（「沙士街口」「可樂街口」，選項為「街口支付」）：
+ * 由程式補上欄位值並剝離，還原乾淨品項（剝離後至少留 2 字）
+ */
+export function fillOptionsFromName(name: string, customData: Record<string, string>, fields: CustomField[]): { name: string; custom_data: Record<string, string> } {
+  let out = name
+  const custom_data = { ...customData }
+  for (const f of fields) {
+    if (f.field_type !== 'select' || custom_data[f.id]) continue
+    const hit = findOptionAtEdge(out, f.options)
+    if (hit) {
+      custom_data[f.id] = hit.option
+      out = hit.rest
+    }
+  }
+  return { name: out, custom_data }
+}
+
+/**
+ * 品項名稱不應夾帶欄位內容（「午餐刷卡」→「午餐」、「拿鐵備註請同事」→「拿鐵」、「在momo購買掃地機器人」→「掃地機器人」、
+ * 「沙士街口」（選項「街口支付」）→「沙士」）
+ * 只移除本筆實際萃取到的值（單選含常用簡稱）與欄位名稱，連同前面的介系詞；本筆有萃取到欄位值時才清句首購買動詞；
  * 移除後若變成空字串則保留原名
  */
 export function stripFieldText(name: string, customData: Record<string, string>, fields: CustomField[]): string {
   const hit = fields.filter(f => customData[f.id])
   if (!hit.length) return name
   let out = name
-  const parts = hit.flatMap(f => [customData[f.id], f.name]).sort((a, b) => b.length - a.length)
-  for (const p of parts) {
-    const next = out.replace(new RegExp(PREP + escapeRe(p), 'gi'), ' ').replace(/[\s:：,，、]+/g, ' ').trim()
+  const patterns = hit.flatMap(f => [
+    ...(f.field_type === 'select' ? optionKeys(customData[f.id]).map(optionKeyPattern) : [escapeRe(customData[f.id])]),
+    escapeRe(f.name),
+  ]).sort((a, b) => b.length - a.length)
+  for (const p of patterns) {
+    const next = out.replace(new RegExp(PREP + p, 'gi'), ' ').replace(/[\s:：,，、]+/g, ' ').trim()
     if (next) out = next
   }
   out = out.replace(/\s+/g, ' ').trim().replace(LEAD_BUY_RE, '').replace(LEAD_BUY_SHORT_RE, '').trim()
   return out || name
+}
+
+/**
+ * 修正記憶的品項名稱也剝掉頭尾連寫的單選選項：舊紀錄「沙士街口 → 飲料」可命中這次的「沙士」
+ * （欄位上線前或清洗不完整時存下的名稱）
+ */
+export function normalizeMemoryNames<T extends { name: string }>(rows: T[], fields: CustomField[]): T[] {
+  const selects = fields.filter(f => f.field_type === 'select')
+  if (!selects.length) return rows
+  return rows.map((r) => {
+    let name = r.name
+    for (const f of selects) name = findOptionAtEdge(name, f.options)?.rest ?? name
+    return name === r.name ? r : { ...r, name }
+  })
 }
 
 // ─── 建立欄位指令 ─────────────────────────────────────────────────────────────

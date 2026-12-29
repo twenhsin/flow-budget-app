@@ -157,13 +157,14 @@
 import { SlidersHorizontal, StickyNote } from 'lucide-vue-next'
 import type { BudgetRecord } from '~/types'
 import { splitFieldDisplay } from '~/constants/customFields'
+import { isComposingEnter } from '~/utils/keyboard'
 import { updateGuestExpense, deleteGuestExpense } from '~/composables/useGuestExpenses'
 
 definePageMeta({ layout: 'default' })
 
 const supabase = useSupabaseClient()
 const user = useSupabaseUser()
-const { parseTextEntry, parseTextEntryAI } = useRecords()
+const { parseTextEntry, parseTextEntryAI, parseDegraded } = useRecords()
 const { checkQuota, incrementQuota } = useQuota()
 const quotaModalReason = ref<'quota' | 'expired' | null>(null)
 const quotaRemaining = ref<number | null>(null)
@@ -172,6 +173,10 @@ const showRecordToast = ref(false)
 const newItemIds = ref<string[]>([])
 
 const triggerSuccess = (ids: string[]) => {
+  if (parseDegraded.value) {
+    parseError.value = 'AI 暫時無法使用，已用基本規則解析，請確認類別（本次不扣額度）'
+    setTimeout(() => { parseError.value = '' }, 5000)
+  }
   hasNotification.value = true
   showRecordToast.value = true
   newItemIds.value = [...newItemIds.value, ...ids]
@@ -379,6 +384,7 @@ const handleParseError = (e: unknown) => {
 }
 
 const handleTextEnter = async (e: KeyboardEvent) => {
+  if (isComposingEnter(e)) return
   const input = e.target as HTMLInputElement
   const val = input.value.trim()
   if (!val) return
@@ -390,7 +396,7 @@ const handleTextEnter = async (e: KeyboardEvent) => {
   input.value = ''
   try {
     const ids = await saveNewRecord(await parseTextEntryAI(val))
-    await incrementQuota()
+    if (!parseDegraded.value) await incrementQuota()
     await refreshRemaining()
     triggerSuccess(ids)
   }
@@ -412,7 +418,7 @@ const handleAddClick = async () => {
   input.value = ''
   try {
     const ids = await saveNewRecord(await parseTextEntryAI(val))
-    await incrementQuota()
+    if (!parseDegraded.value) await incrementQuota()
     await refreshRemaining()
     triggerSuccess(ids)
   }
@@ -431,7 +437,7 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
     }
     try {
       const ids = await saveNewRecord(await parseTextEntryAI(text))
-      await incrementQuota()
+      if (!parseDegraded.value) await incrementQuota()
       await refreshRemaining()
       triggerSuccess(ids)
     }
@@ -910,7 +916,10 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   font-size: var(--size-label);
   padding: 8px 16px;
   border-radius: var(--radius-lg);
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100% - 48px);
+  text-align: center;
+  line-height: 1.6;
   z-index: 100;
   pointer-events: none;
 }

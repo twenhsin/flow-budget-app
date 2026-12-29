@@ -38,6 +38,7 @@
       />
     </div>
 
+    <div v-if="parseDegraded && !isFieldMode" class="quota-remaining-hint">AI 暫時無法使用，已用基本規則解析，請確認類別（本次不扣額度）</div>
     <div v-if="quotaRemaining !== null && !isFieldMode" class="quota-remaining-hint">還剩 {{ quotaRemaining }} 次使用額度</div>
     <div class="action-bar">
       <div class="action-pill" :class="{ 'action-pill--full': mode === 'text' && !isConfirmMode }">
@@ -127,13 +128,14 @@
 
 <script setup lang="ts">
 import type { BudgetRecord, CustomFieldDraft, EntryMode } from '~/types'
+import { isComposingEnter } from '~/utils/keyboard'
 
 definePageMeta({ layout: 'bare' })
 
 const route = useRoute()
 const supabase = useSupabaseClient()
 const user = useSupabaseUser()
-const { pendingRecords, addRecord, removeRecord, updateRecord, clearRecords, parseTextEntry, parseTextEntryAI } = useRecords()
+const { pendingRecords, parseDegraded, addRecord, removeRecord, updateRecord, clearRecords, parseTextEntry, parseTextEntryAI } = useRecords()
 const hasNotification = useState('hasNotification', () => false)
 const { checkQuota, incrementQuota } = useQuota()
 const quotaModalReason = ref<'quota' | 'expired' | null>(null)
@@ -163,7 +165,7 @@ const { isListening, interimTranscript, startVoice, stopVoice, toggleVoice } = u
     }
     try {
       for (const r of await parseTextEntryAI(text)) addRecord(r)
-      await incrementQuota()
+      if (!parseDegraded.value) await incrementQuota()
       await refreshRemaining()
     }
     catch { addRecord(parseTextEntry(text)) }
@@ -217,6 +219,7 @@ onMounted(async () => {
 })
 
 const handleTextEnter = async (e: KeyboardEvent) => {
+  if (isComposingEnter(e)) return
   const input = e.target as HTMLInputElement
   const val = input.value.trim()
   if (!val) return
@@ -231,7 +234,7 @@ const handleTextEnter = async (e: KeyboardEvent) => {
   input.value = ''
   try {
     for (const r of await parseTextEntryAI(val)) addRecord(r)
-    await incrementQuota()
+    if (!parseDegraded.value) await incrementQuota()
     await refreshRemaining()
   }
   catch (err: unknown) {
@@ -261,7 +264,7 @@ const handleTextAdd = async () => {
   input.focus()
   try {
     for (const r of await parseTextEntryAI(val)) addRecord(r)
-    await incrementQuota()
+    if (!parseDegraded.value) await incrementQuota()
     await refreshRemaining()
   }
   catch (err: unknown) {
@@ -314,8 +317,9 @@ const confirmRecord = async () => {
 
   const now = new Date().toISOString()
   const rows = pendingRecords.value.map((r) => {
-    // 存檔前把 AI 建議的類別改掉 → 記為使用者修正（類別修正記憶，ai-prompt-builder 第二節）
-    const corrected = !!r.aiCategory && r.category !== r.aiCategory
+    // 存檔前把建議類別（AI 或降級規則）改掉 → 記為使用者修正（類別修正記憶，ai-prompt-builder 第二節）
+    const suggested = r.aiCategory ?? r.suggestedCategory
+    const corrected = !!suggested && r.category !== suggested
     return {
       name: r.name,
       amount: r.amount,

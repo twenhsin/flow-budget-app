@@ -1,4 +1,4 @@
-import type { CustomField } from '../../constants/customFields'
+import { matchOption, type CustomField } from '../../constants/customFields'
 import { buildQueryRouterPrompt, type ItemCategory } from './promptBuilder'
 import { resolveTimeRange, TIME_PRESETS, type TimePreset, type TwCalendar } from './queryDates'
 import type { QueryFilter, QueryPlan } from './queryExecutor'
@@ -101,13 +101,13 @@ export async function routeQuery(opts: {
   return applyNegationGuard(normalizeRouterOutput(parsed, availableCategories, frequentItems, customFields), question, availableCategories, frequentItems, customFields)
 }
 
-const normText = (s: string) => s.replace(/\s+/g, '').toLowerCase()
 
 /** 單選欄位的選項比對（忽略大小寫與空白）→ 回傳該欄位與正式選項寫法 */
 function findOption(value: string, customFields: CustomField[], fieldName?: string) {
   for (const f of customFields) {
     if (f.field_type !== 'select' || (fieldName && f.name !== fieldName)) continue
-    const option = f.options.find(o => normText(o) === normText(value))
+    // 接受常用簡稱（「信用卡」→「刷卡」、「街口」→「街口支付」），與記帳解析一致
+    const option = matchOption(value, f.options)
     if (option) return { field: f, option }
   }
   return null

@@ -12,8 +12,10 @@ import { mockClient, mockOpenAI } from './harness/mock-db.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const imp = p => import(pathToFileURL(path.join(ROOT, p)).href)
-const { detectFieldCommand, detectFieldIntent, checkFieldDraft, liveCustomData, splitFieldDisplay, FIELD_REJECT_INCOME } = await imp('constants/customFields.ts')
-const { extractCustomData, extractFieldDraft, parseFieldCommand, stripFieldText } = await imp('server/utils/customFields.ts')
+const { detectFieldCommand, detectFieldIntent, checkFieldDraft, liveCustomData, splitFieldDisplay, matchOption, findOptionAtEdge, FIELD_REJECT_INCOME } = await imp('constants/customFields.ts')
+const { extractCustomData, extractFieldDraft, fillOptionsFromName, normalizeMemoryNames, parseFieldCommand, stripFieldText } = await imp('server/utils/customFields.ts')
+const { guessCategoryByKeyword } = await imp('server/utils/entryMath.ts')
+const { isComposingEnter } = await imp('utils/keyboard.ts')
 const parseHandler = (await imp('server/api/parse-entry.post.ts')).default
 const commandHandler = (await imp('server/api/field-command.post.ts')).default
 const { isBillableQueryAction } = await imp('composables/useQuota.ts')
@@ -33,16 +35,20 @@ const quiet = async (fn) => {
   finally { console.log = log; console.error = err }
 }
 
-async function parse(text, aiItems, { fields = FIELDS, guest = false } = {}) {
-  mockOpenAI([{ items: aiItems }])
+async function parse(text, aiItems, { fields = FIELDS, guest = false, expenses = [] } = {}) {
+  mockOpenAI([Array.isArray(aiItems) ? { items: aiItems } : aiItems])
   return quiet(() => parseHandler(guest
     ? { body: { text, userCategories: [], customFields: fields }, client: null, user: null }
     : {
         body: { text, userCategories: [] },
-        client: mockClient({ expenses: [], categories: [], user_custom_fields: fields }, { id: USER }),
+        client: mockClient({ expenses: structuredClone(expenses), categories: [], user_custom_fields: fields }, { id: USER }),
         user: { id: USER },
       }))
 }
+
+// 「街口支付」選項：使用者常簡寫成「街口」
+const F_PAY2 = { ...F_PAY, options: ['現金', '刷卡', '街口支付', 'Line Pay'] }
+const memoryRow = (name, category) => ({ id: `m-${name}`, user_id: USER, name, category, is_user_corrected: true, corrected_at: '2026-12-29T10:00:00Z', created_at: '2026-12-29T10:00:00Z' })
 
 const tests = []
 const test = (name, fn) => tests.push({ name, fn })
@@ -150,7 +156,8 @@ test('field-command API：非指令回 400；訪客已滿 3 個 → 上限提示
 
 test('欄位值驗證：單選須為選項之一；文字須出現在原文；欄位名稱前綴去除', () => {
   assert.deepEqual(extractCustomData({ 支付方式: 'line pay' }, '午餐 150 line pay', FIELDS), { 'f-pay': 'Line Pay' })
-  assert.deepEqual(extractCustomData({ 支付方式: '信用卡' }, '午餐 150 信用卡', FIELDS), {})
+  assert.deepEqual(extractCustomData({ 支付方式: '信用卡' }, '午餐 150 信用卡', FIELDS), { 'f-pay': '刷卡' }, '常用簡稱對齊選項')
+  assert.deepEqual(extractCustomData({ 支付方式: '悠遊卡' }, '午餐 150 悠遊卡', FIELDS), {})
   assert.deepEqual(extractCustomData({ 備註: '請客' }, '拿鐵 70 備註請同事', FIELDS), {})
   assert.deepEqual(extractCustomData({ 備註: '備註：請同事' }, '拿鐵 70 備註請同事', FIELDS), { 'f-note': '請同事' })
   assert.deepEqual(extractCustomData({ 不存在: 'x' }, 'x', FIELDS), {})
@@ -182,10 +189,10 @@ test('記帳解析：「拿鐵 70 備註請同事」→ custom_data 以欄位 id
 })
 
 test('記帳解析：多筆各自萃取；AI 把欄位值混進品項名稱時清掉；選項外的值丟棄', async () => {
-  const r = await parse('午餐150刷卡 晚餐200現金 宵夜80信用卡', [
+  const r = await parse('午餐150刷卡 晚餐200現金 宵夜80悠遊卡', [
     { name: '午餐刷卡', amount_expr: '150', category: '餐飲', custom: { 支付方式: '刷卡' } },
     { name: '晚餐', amount_expr: '200', category: '餐飲', custom: { 支付方式: '現金' } },
-    { name: '宵夜', amount_expr: '80', category: '餐飲', custom: { 支付方式: '信用卡' } },
+    { name: '宵夜', amount_expr: '80', category: '餐飲', custom: { 支付方式: '悠遊卡' } },
   ])
   assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.custom_data]), [
     ['午餐', 150, { 'f-pay': '刷卡' }],
@@ -205,6 +212,70 @@ test('記帳解析：訪客由前端帶入欄位定義；沒有欄位時 prompt 
 test('決策 C：只保留現存欄位的值（刪除欄位的舊值忽略）', () => {
   assert.deepEqual(liveCustomData({ 'f-note': '請同事', 'f-deleted': 'x', 'f-pay': '' }, FIELDS), { 'f-note': '請同事' })
   assert.deepEqual(liveCustomData(null, FIELDS), {})
+})
+
+test('單選簡稱對齊：街口↔街口支付、信用卡↔刷卡、LinePay↔Line Pay；對不到不硬塞', () => {
+  const O = F_PAY2.options
+  assert.equal(matchOption('街口', O), '街口支付')
+  assert.equal(matchOption('信用卡', O), '刷卡')
+  assert.equal(matchOption('LinePay', O), 'Line Pay')
+  assert.equal(matchOption('line pay', O), 'Line Pay')
+  assert.equal(matchOption('悠遊卡', O), null)
+  assert.equal(matchOption('卡', O), null)
+  assert.deepEqual(extractCustomData({ 支付方式: '街口' }, '沙士街口49', [F_PAY2]), { 'f-pay': '街口支付' })
+})
+
+test('品項頭尾連寫選項：「沙士街口」「街口沙士」→ 沙士；剝離後不足 2 字或在中間不拆', () => {
+  const O = F_PAY2.options
+  assert.deepEqual(findOptionAtEdge('沙士街口', O), { option: '街口支付', rest: '沙士' })
+  assert.deepEqual(findOptionAtEdge('街口沙士', O), { option: '街口支付', rest: '沙士' })
+  assert.deepEqual(findOptionAtEdge('可樂 LinePay', O), { option: 'Line Pay', rest: '可樂' })
+  assert.equal(findOptionAtEdge('現金卡', O), null)
+  assert.equal(findOptionAtEdge('街口', O), null)
+  assert.deepEqual(fillOptionsFromName('可樂街口', {}, [F_PAY2]), { name: '可樂', custom_data: { 'f-pay': '街口支付' } })
+  // AI 已填值（存的是「街口支付」）但品項寫「沙士街口」：剝離時也要認得簡稱
+  assert.equal(stripFieldText('沙士街口', { 'f-pay': '街口支付' }, [F_PAY2]), '沙士')
+  assert.equal(stripFieldText('午餐信用卡', { 'f-pay': '刷卡' }, [F_PAY2]), '午餐')
+})
+
+test('修正記憶名稱正規化：舊紀錄「沙士街口 → 飲料」可命中「沙士」', () => {
+  assert.deepEqual(normalizeMemoryNames([{ name: '沙士街口', category: '飲料' }, { name: '拿鐵', category: '飲料' }], [F_PAY2]),
+    [{ name: '沙士', category: '飲料' }, { name: '拿鐵', category: '飲料' }])
+})
+
+test('記帳解析：「沙士街口49」AI 沒填欄位 → 程式補「街口支付」、品項清成「沙士」、套用修正記憶', async () => {
+  const r = await parse('沙士街口49', [{ name: '沙士街口', amount_expr: '49', category: '其他' }], { fields: [F_PAY2], expenses: [memoryRow('沙士街口', '飲料')] })
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.category, e.custom_data]), [['沙士', 49, '飲料', { 'f-pay': '街口支付' }]])
+  assert.ok(mockOpenAI.requests[0].messages[0].content.includes('「沙士」 → 飲料'), 'prompt 的修正範例也用清洗後的名稱')
+})
+
+test('記帳解析：修正過「沙士 → 飲料」後再輸入「沙士 49」→ Exact Match 套用，不信任 AI 的「其他」', async () => {
+  const r = await parse('沙士 49', [{ name: '沙士', amount_expr: '49', category: '其他' }], { expenses: [memoryRow('沙士', '飲料')] })
+  assert.deepEqual(r.expenses.map(e => [e.item, e.category]), [['沙士', '飲料']])
+})
+
+test('GPT 失敗（額度用完 429）→ 不報錯，改用確定性解析：修正記憶、選項剝離、關鍵字分類照常', async () => {
+  const r = await parse('沙士街口49 可樂街口49 雜物30', mockOpenAI.error(429, 'insufficient_quota'), { fields: [F_PAY2], expenses: [memoryRow('沙士街口', '點心')] })
+  assert.equal(r.degraded, true)
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.category, e.custom_data]), [
+    ['沙士', 49, '點心', { 'f-pay': '街口支付' }], // 修正記憶優先於關鍵字
+    ['可樂', 49, '飲料', { 'f-pay': '街口支付' }], // 關鍵字分類
+    ['雜物', 30, '其他', {}],
+  ])
+  const ok = await parse('沙士 49', [{ name: '沙士', amount_expr: '49', category: '飲料' }])
+  assert.equal(ok.degraded, undefined, '正常回應不帶 degraded')
+})
+
+test('關鍵字分類：自建類別名稱優先，對不到為其他', () => {
+  assert.equal(guessCategoryByKeyword('沙士', ['飲料', '其他']), '飲料')
+  assert.equal(guessCategoryByKeyword('貓咪看診', ['飲料', '寵物', '其他']), '其他')
+  assert.equal(guessCategoryByKeyword('寵物飼料', ['飲料', '寵物', '其他']), '寵物')
+})
+
+test('IME 組字中的 Enter 不送出', () => {
+  assert.equal(isComposingEnter({ isComposing: true, keyCode: 13 }), true)
+  assert.equal(isComposingEnter({ isComposing: false, keyCode: 229 }), true)
+  assert.equal(isComposingEnter({ isComposing: false, keyCode: 13 }), false)
 })
 
 let fail = 0

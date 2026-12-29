@@ -4,6 +4,8 @@ import { getGuestCustomFields } from '~/composables/useCustomFields'
 
 export const useRecords = () => {
   const pendingRecords = useState<BudgetRecord[]>('pendingRecords', () => [])
+  /** 最近一次解析是否降級（AI 不可用，改用規則解析）：呼叫端據此不扣額度並提示使用者確認類別 */
+  const parseDegraded = useState<boolean>('parseDegraded', () => false)
   const { categories } = useUserCategories()
   const user = useSupabaseUser()
 
@@ -21,10 +23,11 @@ export const useRecords = () => {
 
   const clearRecords = () => {
     pendingRecords.value = []
+    parseDegraded.value = false
   }
 
   const guessCategory = (name: string): string => {
-    if (/咖啡|茶|奶茶|飲|果汁|珍珠/.test(name)) return '飲料'
+    if (/咖啡|茶|奶茶|飲|果汁|珍珠|可樂|沙士|汽水|雪碧|啤酒|牛奶|養樂多/.test(name)) return '飲料'
     if (/飯|麵|餐|便當|食|吃|豆漿|早餐|午餐|晚餐/.test(name)) return '餐飲'
     if (/蛋糕|餅|糖|甜|冰|布丁/.test(name)) return '點心'
     if (/房租|水電|瓦斯|洗髮|洗衣|沐浴|清潔|衛生紙|日用/.test(name)) return '居住'
@@ -38,7 +41,8 @@ export const useRecords = () => {
     const match = text.match(/(\d+)/)
     const amount = match ? parseInt(match[1]) : 0
     const name = text.replace(/\d+/g, '').replace(/[元塊$/,\s]/g, '').trim() || text
-    return { name: name || text, amount, category: guessCategory(name) }
+    const category = guessCategory(name)
+    return { name: name || text, amount, category, suggestedCategory: category }
   }
 
   /** AI 解析：一句話可拆成多筆（例如「衣服120舒壓200」、「菜市場45+120+60」），金額由後端程式計算 */
@@ -60,22 +64,34 @@ export const useRecords = () => {
         name: string
         amount: number
         category: string
+        degraded?: boolean
       }>('/api/parse-entry', {
         method: 'POST',
         body: { text: truncated, userCategories, recentRecords, customFields },
       })
       const list = data.expenses?.length ? data.expenses : [{ item: data.name, amount: data.amount, category: data.category }]
-      return list.map(e => ({ name: e.item, amount: e.amount, category: e.category, aiCategory: e.category, custom_data: 'custom_data' in e ? e.custom_data ?? {} : {} }))
+      parseDegraded.value = !!data.degraded
+      // 降級結果的類別不是 AI 判斷，不寫入 ai_category（避免污染 AI 準確率），但仍保留建議類別供修正判斷
+      return list.map(e => ({
+        name: e.item,
+        amount: e.amount,
+        category: e.category,
+        ...(!data.degraded && { aiCategory: e.category }),
+        suggestedCategory: e.category,
+        custom_data: 'custom_data' in e ? e.custom_data ?? {} : {},
+      }))
     }
     catch (e: unknown) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       if ((e as any)?.data?.message === 'off_topic') throw e
+      parseDegraded.value = true
       return [parseTextEntry(text)]
     }
   }
 
   return {
     pendingRecords,
+    parseDegraded,
     addRecord,
     removeRecord,
     updateRecord,

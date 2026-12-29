@@ -108,7 +108,7 @@
                   type="text"
                   maxlength="20"
                   placeholder="輸入類別名稱"
-                  @keydown.enter.prevent="suggestCategory"
+                  @keydown.enter.prevent="!isComposingEnter($event) && suggestCategory()"
                 >
                 <div v-if="addCatError" class="add-cat-error">{{ addCatError }}</div>
                 <div class="add-modal-actions">
@@ -248,6 +248,7 @@ import { CATEGORIES, LUCIDE_PATHS } from '~/constants/categories'
 import type { UserCategory } from '~/constants/categories'
 import type { BudgetRecord } from '~/types'
 import { FIELD_VALUE_MAX } from '~/constants/customFields'
+import { isComposingEnter } from '~/utils/keyboard'
 
 const props = defineProps<{
   visible: boolean

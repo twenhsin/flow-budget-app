@@ -1,5 +1,39 @@
 # Filo 開發進度紀錄
 
+## 2026-12-30
+
+### 修正記憶不命中、支付簡稱連寫、IME Enter 誤送出
+- **根因（「沙士 49」修正成飲料後仍是「其他」）**：
+  - OpenAI 帳戶額度已用完（`429 insufficient_quota`），`parse-entry` 回 502
+  - 前端 `parseTextEntryAI()` 靜默改用本地 `parseTextEntry()`：關鍵字表沒有「沙士」所以判成「其他」，品項不清洗，且修正記憶只在 server 端，完全沒被讀取
+  - 本地解析的紀錄不帶 `aiCategory`，在確認頁改類別也不會記成修正
+  - 次要問題：AI 正常時，「沙士街口」若沒被清成「沙士」，修正記憶的 key 就是「沙士街口」，下次輸入「沙士」比對不到
+- **server（`parse-entry.post.ts`）**：
+  - GPT 失敗時改走確定性降級：切分 → 修正記憶 → 歷史同名 → 關鍵字分類，回傳 `degraded: true`
+  - GPT 呼叫抽成 `callGpt()`，log 只記錄錯誤類型
+  - Exact Match 改以清洗後品項比對；修正與歷史記憶經 `normalizeMemoryNames()` 正規化後才比對、放進 prompt
+- **單選簡稱與連寫**（`constants/customFields.ts`、`server/utils/customFields.ts`）：
+  - `matchOption()`：街口↔街口支付、信用卡↔刷卡、LinePay↔Line Pay 等
+  - `findOptionAtEdge()`／`fillOptionsFromName()`：「沙士街口49」「可樂街口49」→ 沙士／可樂＋街口支付
+  - `stripFieldText()` 剝離時認得簡稱；`queryRouter` 也改用 `matchOption()`
+- **新增 `guessCategoryByKeyword()`**（`server/utils/entryMath.ts`）：降級用的關鍵字分類，使用者自建類別名稱優先；前端 `guessCategory()` 補上沙士、可樂、汽水等飲料詞
+- **前端**：
+  - `useRecords` 新增 `parseDegraded`：降級解析不扣額度；確認頁與紀錄頁顯示「AI 暫時無法使用，已用基本規則解析，請確認類別（本次不扣額度）」
+  - `record.vue` 修正判斷改用 `aiCategory ?? suggestedCategory`，`ai_category` 只寫 AI 判斷
+  - 紀錄頁錯誤提示框改為可換行
+- **IME**：
+  - 新增 `utils/keyboard.ts` `isComposingEnter()`（`isComposing || keyCode === 229`）
+  - 已套用：首頁、查詢結果頁、確認頁、紀錄頁輸入列，`CustomFieldEditor` 新增選項，`EditSheet` 新增類別
+  - 登入頁表單送出未處理：Email／密碼不使用中文輸入
+- **測試**：
+  - 確定性測試 `custom-fields.test` 新增 8 項，共 30/30，涵蓋：簡稱對齊、頭尾連寫、記憶正規化、沙士記憶命中、429 降級、關鍵字分類、IME
+  - 兩項舊測試原本假設「信用卡」不會對齊「刷卡」，依新規格改用「悠遊卡」當對不到的例子
+  - `query-fields` 9/9、`parse-entry.test` 14/14、`query-reasoning.test` 26/26、等價比對 0 不一致
+  - `mock-db.mjs` 新增 `mockOpenAI.error()`，用來模擬 API 錯誤
+  - `parse-entry.eval` 新增 3 題（沙士街口、可樂街口、牛肉麵LinePay），**真實 GPT 尚未執行（OpenAI 額度用完）**。在降級模式下跑全部 23 題：13 題通過，新增的 3 題都通過；失敗的 10 題需要 AI 萃取文字欄位
+- **檢查**：寫死值掃描違規數不變；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤
+- **待辦**：OpenAI 加值後重跑 `parse-entry.eval`、`query-router.eval`、`query-reasoning.eval`、`field-command.eval`
+
 ## 2026-12-29
 
 ### 上線前收尾

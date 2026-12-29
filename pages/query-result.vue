@@ -550,7 +550,7 @@
           :placeholder="isLoading ? 'AI 分析中...' : '繼續查詢...'"
           :disabled="isLoading"
           enterkeyhint="done"
-          @keydown.enter="handleSubmit"
+          @keydown.enter="!isComposingEnter($event) && handleSubmit()"
         >
         <button class="qr-add-btn" :disabled="!inputValue.trim() || isLoading" @click="handleSubmit">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -578,6 +578,7 @@
 <script setup lang="ts">
 import { getGuestExpenses } from '~/composables/useGuestExpenses'
 import { getGuestCustomFields } from '~/composables/useCustomFields'
+import { isComposingEnter } from '~/utils/keyboard'
 import { detectFieldCommand, type FieldCommandResult } from '~/constants/customFields'
 
 definePageMeta({ layout: 'bare' })

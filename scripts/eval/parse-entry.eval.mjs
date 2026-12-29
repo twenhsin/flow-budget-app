@@ -33,7 +33,7 @@ const categories = ['寵物', '舒壓'].map(name => ({ user_id: USER, name }))
 // 自訂欄位：支付方式設為隱藏，驗證隱藏欄位仍會萃取（決策 B）
 const customFields = [
   { id: 'f-note', user_id: USER, name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 0 },
-  { id: 'f-pay', user_id: USER, name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay'], is_visible: false, sort_order: 1 },
+  { id: 'f-pay', user_id: USER, name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay', '街口支付'], is_visible: false, sort_order: 1 },
   { id: 'f-place', user_id: USER, name: '消費地點', field_type: 'text', options: [], is_visible: true, sort_order: 2 },
 ]
 
@@ -62,6 +62,10 @@ const CASES = [
   { q: '在家樂福買了洗衣精 320 刷卡', exactItem: true, expect: [['洗衣精', 320, null, { 'f-place': '家樂福', 'f-pay': '刷卡' }]] },
   // 對照組：「到府」不是地點，品項不可被清洗
   { q: '到府清潔 1500', exactItem: true, expect: [['到府清潔', 1500]] },
+  // 無空格連寫支付簡稱（選項為「街口支付」）
+  { q: '沙士街口49', exactItem: true, expect: [['沙士', 49, '飲料', { 'f-pay': '街口支付' }]] },
+  { q: '可樂街口49', exactItem: true, expect: [['可樂', 49, '飲料', { 'f-pay': '街口支付' }]] },
+  { q: '牛肉麵LinePay180', exactItem: true, expect: [['牛肉麵', 180, '餐飲', { 'f-pay': 'Line Pay' }]] },
 ]
 
 const out = s => process.stdout.write(s + '\n')

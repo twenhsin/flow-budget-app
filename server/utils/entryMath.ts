@@ -166,3 +166,23 @@ export function resolveEntries(aiItems: AiEntry[], input: string, availableCateg
     return { name, amount: fromSeg ?? 0, aiCategory: validCategory(it.category), amountSource: fromSeg !== null ? 'segment' as const : 'none' as const, aiCustom: it.custom }
   })
 }
+
+// 降級（AI 不可用）時的關鍵字分類：只涵蓋內建類別的常見說法，對不到就是「其他」
+const KEYWORD_CATEGORIES: [RegExp, string][] = [
+  [/咖啡|拿鐵|美式|茶|奶茶|飲料|果汁|珍珠|可樂|沙士|汽水|雪碧|啤酒|豆漿|牛奶|養樂多|氣泡水|礦泉水|冰沙/, '飲料'],
+  [/蛋糕|餅|糖|甜點|冰淇淋|布丁|點心|零食|雞排|鹹酥雞/, '點心'],
+  [/飯|麵|餐|便當|早餐|午餐|晚餐|宵夜|火鍋|壽司|漢堡|披薩|水餃|小吃/, '餐飲'],
+  [/房租|水電|瓦斯|管理費|洗髮|洗衣|沐浴|清潔|衛生紙|日用/, '居住'],
+  [/捷運|公車|計程車|uber|加油|油錢|停車|高鐵|火車|機票|悠遊卡/i, '交通'],
+  [/電影|遊戲|健身|旅遊|門票|演唱會|ktv/i, '休閒'],
+  [/手機|網路|電話|電信|訂閱/, '通訊'],
+]
+
+/** 品項 → 類別（關鍵字）；使用者自建類別名稱出現在品項中時優先 */
+export function guessCategoryByKeyword(name: string, availableCategories: string[]): string {
+  const valid = new Set(availableCategories)
+  const custom = availableCategories.filter(c => c !== '其他' && name.includes(c)).sort((a, b) => b.length - a.length)[0]
+  if (custom) return custom
+  const hit = KEYWORD_CATEGORIES.find(([re, cat]) => valid.has(cat) && re.test(name))
+  return hit?.[1] ?? '其他'
+}

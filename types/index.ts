@@ -7,6 +7,8 @@ export interface BudgetRecord {
   user_id?: string
   /** AI 解析當下建議的類別；存檔時與最終類別比對，判斷是否為使用者修正 */
   aiCategory?: string
+  /** 解析當下的建議類別（AI 或降級規則）；確認頁存檔時與最終類別比對，判斷是否為使用者修正 */
+  suggestedCategory?: string
   /** 自訂欄位值，key 為欄位 id（constants/customFields.ts） */
   custom_data?: Record<string, string>
 }

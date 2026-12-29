@@ -78,7 +78,7 @@ test('路由驗證：欄位與選項須存在；選項大小寫正規化；AI �
     action: 'structured_query',
     filters: [
       { type: 'field', field: '支付方式', value: 'line pay' },
-      { type: 'field', field: '支付方式', value: '信用卡' }, // 不是選項 → 丟棄
+      { type: 'field', field: '支付方式', value: '悠遊卡' }, // 不是選項也不是簡稱 → 丟棄
       { type: 'field', field: '已刪除欄位', value: 'x' }, // 欄位不存在 → 丟棄
       { type: 'keyword', value: '刷卡', matchedItems: [] }, // 選項被當成品項 → 改為欄位
       { type: 'field', field: '備註', value: '請同事' },

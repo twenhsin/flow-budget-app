@@ -6,8 +6,8 @@ import {
   getUserContext,
   type ItemCategory,
 } from '../utils/promptBuilder'
-import { extractCustomData, getCustomFields, stripFieldText } from '../utils/customFields'
-import { resolveEntries, type AiEntry } from '../utils/entryMath'
+import { extractCustomData, fillOptionsFromName, getCustomFields, normalizeMemoryNames, stripFieldText } from '../utils/customFields'
+import { guessCategoryByKeyword, resolveEntries, segmentEntries, type AiEntry } from '../utils/entryMath'
 import { getTwCalendar } from '../utils/queryDates'
 
 /**
@@ -15,6 +15,7 @@ import { getTwCalendar } from '../utils/queryDates'
  * 一句話可拆成多筆；AI 負責拆解品項與分類並抄出算式，金額由 entryMath 計算，
  * 每一筆各自套用個人修正記憶（Exact Match 優先）。
  * 回傳 { expenses: [...] }，另保留第一筆的 name/amount/category 供舊版前端（PWA 快取）相容。
+ * GPT 失敗（額度用完、逾時、回應壞掉）時不報錯，改用確定性切分＋修正記憶＋關鍵字分類，回傳 degraded: true。
  */
 export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig()
@@ -45,10 +46,14 @@ export default defineEventHandler(async (event) => {
     getCustomFields(ctx, clientFields),
   ])
 
+  // 修正記憶的品項名稱剝掉頭尾連寫的單選選項（舊紀錄「沙士街口 → 飲料」可命中「沙士」）
+  const memory = normalizeMemoryNames(corrections, customFields)
+  const historyMemory = normalizeMemoryNames(history, customFields)
+
   const gptBody = {
     model: 'gpt-4o',
     messages: [
-      { role: 'system', content: buildParsePrompt({ availableCategories, corrections, history, customFields }) },
+      { role: 'system', content: buildParsePrompt({ availableCategories, corrections: memory, history: historyMemory, customFields }) },
       { role: 'user', content: `輸入：「${text}」` },
     ],
     temperature: 0,
@@ -56,6 +61,51 @@ export default defineEventHandler(async (event) => {
     max_tokens: 800,
   }
 
+  const ai = await callGpt(apiKey, gptBody)
+  if (ai.status === 'off_topic') {
+    throw createError({ statusCode: 422, message: 'off_topic' })
+  }
+
+  const degraded = ai.status === 'failed'
+  // 降級：AI 不可用時以確定性切分產生品項，類別先看修正記憶、再看歷史同名品項、最後用關鍵字
+  const aiItems: AiEntry[] = degraded
+    ? segmentEntries(text).map(seg => ({ name: seg.name, amount_expr: seg.expr }))
+    : ai.items
+  if (degraded) console.error(`[parse-entry] GPT 不可用（${ai.reason}），改用確定性解析`)
+
+  const today = getTwCalendar().today
+  const expenses = resolveEntries(aiItems, text, availableCategories).map((e) => {
+    // 自訂欄位：每一筆各自驗證（單選須為選項之一或其常用簡稱、文字須出現在原文），key 轉為欄位 id
+    // AI 沒填但品項頭尾連寫了選項（「沙士街口」）時由程式補上並剝離
+    const filled = fillOptionsFromName(e.name, extractCustomData(e.aiCustom, text, customFields), customFields)
+    const custom_data = filled.custom_data
+    const item = stripFieldText(filled.name, custom_data, customFields)
+    // Exact Match 優先：以清洗後的品項比對修正紀錄，完全相同時直接套用（不信任 AI 這次的判斷）
+    const exactCategory = findExactCorrection(item, memory) ?? findExactCorrection(e.name, memory)
+    if (exactCategory) console.log(`[parse-entry] Exact Match 套用修正：「${item}」→ ${exactCategory}（AI 原判 ${e.aiCategory}）`)
+    if (e.amountSource !== 'ai_expr' && !degraded) console.log(`[parse-entry] 「${e.name}」金額來源：${e.amountSource}`)
+    const category = exactCategory
+      ?? (degraded ? findExactCorrection(item, historyMemory) ?? guessCategoryByKeyword(item, availableCategories) : e.aiCategory)
+    return { item, amount: e.amount, category, date: today, custom_data }
+  })
+
+  if (!expenses.length) {
+    throw createError({ statusCode: 422, message: 'off_topic' })
+  }
+
+  const first = expenses[0]
+  const result = { expenses, name: first.item, amount: first.amount, category: first.category, ...(degraded && { degraded: true }) }
+  console.log('[parse-entry] 回傳前端:', JSON.stringify(expenses))
+  return result
+})
+
+type GptResult =
+  | { status: 'ok'; items: AiEntry[] }
+  | { status: 'off_topic' }
+  | { status: 'failed'; reason: string }
+
+/** 呼叫 GPT 並解析成 AiEntry[]；任何失敗都回傳 failed（由呼叫端降級），不丟例外 */
+async function callGpt(apiKey: string, gptBody: unknown): Promise<GptResult> {
   let res: Response
   try {
     res = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -69,60 +119,35 @@ export default defineEventHandler(async (event) => {
   }
   catch (err) {
     console.error('[parse-entry] GPT fetch 失敗:', err)
-    throw createError({ statusCode: 502, message: 'GPT 請求失敗' })
+    return { status: 'failed', reason: 'fetch' }
   }
 
   const raw = await res.text()
   if (!res.ok) {
-    throw createError({ statusCode: 502, message: `GPT ${res.status}` })
+    // 只記錄錯誤類型（例如 insufficient_quota），不記錄任何金鑰內容
+    let code = ''
+    try { code = JSON.parse(raw)?.error?.code ?? '' }
+    catch {}
+    return { status: 'failed', reason: `GPT ${res.status}${code ? ` ${code}` : ''}` }
   }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let gptData: any
-  try { gptData = JSON.parse(raw) }
-  catch { throw createError({ statusCode: 502, message: 'GPT 回應非 JSON' }) }
-
-  const content: string = gptData.choices?.[0]?.message?.content ?? ''
-  console.log('[parse-entry] GPT content:', content)
-  const stripped = content.replace(/^```(?:json)?\s*/im, '').replace(/\s*```\s*$/im, '').trim()
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let parsed: any
-  try { parsed = JSON.parse(stripped) }
+  try {
+    const content: string = JSON.parse(raw).choices?.[0]?.message?.content ?? ''
+    console.log('[parse-entry] GPT content:', content)
+    const stripped = content.replace(/^```(?:json)?\s*/im, '').replace(/\s*```\s*$/im, '').trim()
+    try { parsed = JSON.parse(stripped) }
+    catch { parsed = JSON.parse(stripped.match(/\{[\s\S]*\}/)?.[0] ?? '') }
+  }
   catch {
-    const match = stripped.match(/\{[\s\S]*\}/)
-    if (!match) throw createError({ statusCode: 502, message: '無法解析 GPT 回應' })
-    try { parsed = JSON.parse(match[0]) }
-    catch { throw createError({ statusCode: 502, message: '無法解析 GPT JSON' }) }
+    return { status: 'failed', reason: 'unparsable' }
   }
 
-  if (parsed.error === 'off_topic') {
-    throw createError({ statusCode: 422, message: 'off_topic' })
-  }
-
+  if (parsed?.error === 'off_topic') return { status: 'off_topic' }
   // 相容單筆格式（{name, amount, category}）的回應
-  const aiItems: AiEntry[] = Array.isArray(parsed.items)
+  const items: AiEntry[] = Array.isArray(parsed?.items)
     ? parsed.items
-    : parsed.name ? [{ name: parsed.name, amount_expr: String(parsed.amount ?? ''), category: parsed.category }] : []
-
-  const today = getTwCalendar().today
-  const expenses = resolveEntries(aiItems, text, availableCategories).map((e) => {
-    // Exact Match 優先：每一筆各自比對修正紀錄，完全相同時直接套用（不信任 AI 這次的判斷）
-    const exactCategory = findExactCorrection(e.name, corrections)
-    if (exactCategory) console.log(`[parse-entry] Exact Match 套用修正：「${e.name}」→ ${exactCategory}（AI 原判 ${e.aiCategory}）`)
-    if (e.amountSource !== 'ai_expr') console.log(`[parse-entry] 「${e.name}」金額來源：${e.amountSource}`)
-    // 自訂欄位：每一筆各自驗證（單選須為選項之一、文字須出現在原文），key 轉為欄位 id
-    const custom_data = extractCustomData(e.aiCustom, text, customFields)
-    const item = stripFieldText(e.name, custom_data, customFields)
-    return { item, amount: e.amount, category: findExactCorrection(item, corrections) ?? exactCategory ?? e.aiCategory, date: today, custom_data }
-  })
-
-  if (!expenses.length) {
-    throw createError({ statusCode: 422, message: 'off_topic' })
-  }
-
-  const first = expenses[0]
-  const result = { expenses, name: first.item, amount: first.amount, category: first.category }
-  console.log('[parse-entry] 回傳前端:', JSON.stringify(expenses))
-  return result
-})
+    : parsed?.name ? [{ name: parsed.name, amount_expr: String(parsed.amount ?? ''), category: parsed.category }] : []
+  return { status: 'ok', items }
+}

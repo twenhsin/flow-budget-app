@@ -29,13 +29,15 @@ AI 在未看過使用者真實帳本前，只會用通用常識盲猜。每次�
   | `is_user_corrected` | `boolean`（預設 `false`） | 使用者曾手動把類別改成與 AI 建議不同 |
   | `corrected_at` | `timestamptz` | 最近一次手動修正時間（修正記憶依此排序，而非 `created_at`） |
 - **記憶寫入時機（閉環設計）**：`EditSheet.vue` 只負責回傳表單，修正判斷在呼叫端：
-  - **存檔前修正**（`pages/record.vue` → `confirmRecord()`）：`category !== aiCategory` 即標記 `is_user_corrected = true`、寫入 `corrected_at`；`ai_category` 一律寫入。
+  - **存檔前修正**（`pages/record.vue` → `confirmRecord()`）：最終類別與建議類別（`aiCategory`，降級解析時為 `suggestedCategory`）不同即標記 `is_user_corrected = true`、寫入 `corrected_at`；`ai_category` 只寫 AI 真正判斷的類別（降級時為 `null`，不污染 AI 準確率）。
   - **存檔後修正**（`pages/records.vue` → `saveEdit()`）：編輯前後類別不同即標記。只改品項或金額不算；類別改名造成的整批更新不算。
-  - `aiCategory` 由 `useRecords.parseTextEntryAI()` 附在紀錄上一路帶到存檔；本地 fallback 解析（非 AI）不帶，故不會被記為修正。
+  - `aiCategory`／`suggestedCategory` 由 `useRecords.parseTextEntryAI()` 附在紀錄上一路帶到存檔。AI 不可用時的規則解析也帶 `suggestedCategory`，使用者在確認頁改類別同樣記為修正（以前不記，導致 AI 掛掉期間的修正全部遺失）。
 - **撈取規則**（`server/utils/promptBuilder.ts` → `getCorrectionExamples()`）：依 `corrected_at` 由新到舊撈最近 120 筆修正紀錄，**同品項只保留最新一次修正**（品項比對忽略空白與大小寫），並**濾掉類別已不存在的範例**，取前 30 筆。
   > Postgres 中 `SELECT DISTINCT name, category ... ORDER BY created_at` 會報錯（DISTINCT 查詢的 ORDER BY 欄位須在 select 中），且無法做到「同品項取最新」，故於 JS 端去重。
 - **補位機制**：修正紀錄 < 10 筆時，撈最近歷史消費的 `name -> category` 補位（最多 20 筆、總數不超過 30，且不與修正品項重複）。補位項目在 Prompt 中標為「參考」，**不參與 Exact Match**。
-- **Exact Match 優先攔截**（`findExactCorrection()`）：AI 解析出的品項名稱與修正紀錄**完全相同**時，後端直接套用修正過的類別，不採用 AI 本次判斷；語意相近的情況交給 Prompt 的 Few-Shot 由 AI 判斷。
+- **Exact Match 優先攔截**（`findExactCorrection()`）：以**清洗後**的品項名稱（剝掉自訂欄位值，見第 5 點）比對修正紀錄，**完全相同**時後端直接套用修正過的類別，不採用 AI 本次判斷；語意相近的情況交給 Prompt 的 Few-Shot 由 AI 判斷。
+- **記憶名稱正規化**（`normalizeMemoryNames()`）：修正紀錄與補位歷史的品項名稱，也剝掉頭尾連寫的單選選項（含簡稱）再比對與放進 prompt。欄位上線前或清洗不完整時存下的「沙士街口 → 飲料」可命中這次的「沙士」。
+- **AI 不可用時的降級**（`parse-entry.post.ts`）：GPT 回應失敗（額度用完 429、逾時、回應壞掉）時不回錯誤，改用確定性切分 `segmentEntries()` 產生品項。類別依序取修正記憶 → 歷史同名品項 → 關鍵字分類 `guessCategoryByKeyword()`（使用者自建類別名稱優先）。回傳 `degraded: true`；前端顯示「AI 暫時無法使用，已用基本規則解析，請確認類別」，**且不扣額度**。Vercel log 只記錄錯誤類型（例如 `GPT 429 insufficient_quota`）。
 - **訪客模式**：不撈 DB。前端由 `getGuestExpenses()` 帶入 localStorage 最近 20 筆（`recentRecords`），僅作補位參考；訪客暫無修正記憶（待後續階段改造 `useGuestExpenses.ts` 與登入合併）。
 
 ### 3. 高頻消費詞彙表（查詢解析 `query-expenses.post.ts` 必帶）
@@ -81,6 +83,8 @@ AI 在未看過使用者真實帳本前，只會用通用常識盲猜。每次�
   - 「重新輸入消費」：把原句放回輸入框讓使用者補金額。
   - 屬性詞是收入類時不提問，照一般記帳流程。欄位的主要管理入口仍是紀錄頁的「欄位設定」。
 - **記帳注入**（`buildParsePrompt()` 的 `[使用者自訂欄位]` 段落，含列表隱藏的欄位）：AI 在每筆輸出 `custom: { 欄位名稱: 值 }`，server `extractCustomData()` 轉為 id key 並驗證：單選值必須是選項之一（忽略大小寫與空白）、文字值必須出現在使用者原文（防止編造備註）、去掉 AI 抄進來的欄位名稱前綴。
+  - **單選簡稱對齊**（`matchOption()`／`optionKeys()`，前後端共用）：忽略大小寫與空白；選項去掉「支付／付款」字尾（剩 2 字以上）也算；另有同義群組（信用卡↔刷卡、現金↔付現、街口↔街口支付、LinePay↔Line Pay、ApplePay↔Apple Pay…）。「街口」→「街口支付」、「信用卡」→「刷卡」。查帳路由也用同一套比對。
+  - **品項頭尾連寫選項**（`findOptionAtEdge()`／`fillOptionsFromName()`）：AI 沒填欄位、但品項寫成「沙士街口」「街口沙士」時，由程式補上欄位值並剝離。只看頭尾，剝離後至少留 2 字（「現金卡」不拆）。
   - **地點類欄位**：欄位名稱跟地點、店家、通路有關時，「在／於／去／到＋店名或網站」就算有提到（「在momo購買掃地機器人11112」→ 消費地點「momo」）。
   - **品項清洗**（`stripFieldText()`）：去掉本筆萃取到的欄位值與欄位名稱，**連同緊接在前的介系詞**（在／於／去／到）一起移除；本筆有萃取到欄位值時，再清掉句首的購買動詞（購買／購入／買了；單獨的「買」只在剩下 3 字以上時移除，保留「買菜」）。例：「在momo購買掃地機器人」→「掃地機器人」、「午餐刷卡」→「午餐」；「到府清潔」不受影響（介系詞後面不是欄位值）。
 - **查帳注入**：見 `Skills/product/query-action-library.md` 第三節第 5 點。
@@ -150,6 +154,7 @@ AI 在未看過使用者真實帳本前，只會用通用常識盲猜。每次�
 - **2026-12-26**：建立初版 `Skills/product/ai-prompt-builder.md`，確立從 Supabase 動態注入可用類別、手動修正習慣（解決標籤不記憶問題）與高頻消費詞彙的 System Prompt 組裝標準。
 - **2026-12-29**：記帳解析支援算式自動計算與單句多筆輸入：新增第三節 A-1（`entryMath.ts` 安全算式、`amount_expr` 原文驗證、確定性切分備援、逐筆套用修正記憶、整批扣 1 次額度）；API 改回傳 `expenses[]` 並保留舊欄位相容。
 - **2026-12-28**：查帳路由接入（`buildQueryRouterPrompt()`、`server/utils/queryRouter.ts`）：帶入可用類別＋90 天 Top 50；訪客的 Top 50 由前端傳入的 localStorage 紀錄以 `getGuestFrequentItems()` 計算。路由請求改用 `temperature: 0` 與 JSON mode。
+- **2026-12-30**：修正記憶與 AI 降級：Exact Match 改以清洗後品項比對、記憶名稱正規化；單選簡稱對齊與品項頭尾連寫選項剝離；AI 失敗時降級為確定性解析（不扣額度、前端提示）；確認頁對降級解析的類別修正也寫入記憶，`ai_category` 只存 AI 判斷。起因：OpenAI 額度用完時前端靜默改用本地規則，「沙士」被分到「其他」且完全不讀修正記憶。
 - **2026-12-29**：Phase 2 驗收修正：欄位名稱上限改為 6 字；新增首頁模糊意圖提問（`detectFieldIntent()`）；`stripFieldText()` 連同介系詞移除欄位值並清句首購買動詞；記帳 prompt 補地點類欄位規則（記帳 Eval 新增 5 題，20/20 連續兩輪）。
 - **2026-12-29**：Phase 2 動態欄位系統：第二節新增第 5 點（資料表、決策 A–D、訪客 localStorage、領域護欄與固定攔截訊息、建欄位指令偵測與萃取、記帳 `custom` 萃取與原文驗證）；第四節新增欄位數量上限。單選選項上限由 10 調整為 8（Kelly 規格）。
 - **2026-12-26**：第一階段實作落地（`server/utils/promptBuilder.ts`、`parse-entry.post.ts` 接入）。新增 `ai_category`／`corrected_at` 欄位定義、兩個修正寫入點、Exact Match 優先攔截與訪客補位規則；修正第二節第 2 點 SQL（DISTINCT＋ORDER BY 在 Postgres 不合法）改為 JS 端「同品項取最新」去重；註明輸出格式第一階段維持單筆。

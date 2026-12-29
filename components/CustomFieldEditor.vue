@@ -35,7 +35,7 @@
               :maxlength="FIELD_OPTION_MAX"
               placeholder="新增選項，例：街口"
               enterkeyhint="done"
-              @keydown.enter.prevent="addOption"
+              @keydown.enter.prevent="!isComposingEnter($event) && addOption()"
             >
             <button type="button" class="cfe-add-btn" :disabled="!newOption.trim()" @click="addOption">加入</button>
           </div>
@@ -54,6 +54,7 @@
 
 <script setup lang="ts">
 import { X } from 'lucide-vue-next'
+import { isComposingEnter } from '~/utils/keyboard'
 import {
   checkFieldDraft,
   FIELD_NAME_MAX,
