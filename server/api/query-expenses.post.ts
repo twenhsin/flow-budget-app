@@ -1,3 +1,5 @@
+import { detectFieldCommand } from '../../constants/customFields'
+import { getCustomFields, parseFieldCommand } from '../utils/customFields'
 import { getAvailableCategories, getFrequentItems, getGuestFrequentItems, getUserContext } from '../utils/promptBuilder'
 import { getTwCalendar } from '../utils/queryDates'
 import { dbRowSource, executeQuery, guestRowSource, matchesFilter, type ExpenseRow, type RowSource } from '../utils/queryExecutor'
@@ -17,7 +19,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 500, message: 'OPENAI_API_KEY 未設定' })
   }
 
-  const { question: rawQuestion, guestExpenses, userCategories } = await readBody(event)
+  const { question: rawQuestion, guestExpenses, userCategories, customFields: clientFields = [] } = await readBody(event)
   if (!rawQuestion?.trim()) {
     throw createError({ statusCode: 400, message: '缺少查詢問題' })
   }
@@ -33,13 +35,36 @@ export default defineEventHandler(async (event) => {
     ? guestRowSource(guestExpenses as ExpenseRow[])
     : dbRowSource(ctx.client, ctx.userId!)
 
-  // Step 1 — 意圖路由：帶入真實類別與 90 天高頻品項
+  // 自訂欄位：登入者從 DB 撈，訪客由前端帶入 localStorage 定義（含列表隱藏的欄位，決策 B）
+  const customFields = await getCustomFields(ctx, clientFields)
+
+  // 建欄位指令（決策 D：查詢 Tab 也認得）：只回提案或攔截訊息，不查帳、不扣額度
+  if (detectFieldCommand(question)) {
+    const command = await parseFieldCommand({ text: question, apiKey, existing: customFields })
+    console.log('[query-expenses] 建欄位指令:', JSON.stringify(command))
+    return {
+      action: command.status === 'proposal' ? 'create_custom_field' : 'field_rejected',
+      field_command: command,
+      title: '新增欄位',
+      queryType: 'total',
+      total: 0,
+      items: [],
+      groups: [],
+      summary_text: command.status === 'rejected' ? command.message : null,
+      matched: [],
+      excluded: [],
+      clarification: null,
+      reasoning_meta: null,
+    }
+  }
+
+  // Step 1 — 意圖路由：帶入真實類別、90 天高頻品項與自訂欄位
   const cal = getTwCalendar()
   const [availableCategories, frequentItems] = await Promise.all([
     getAvailableCategories(ctx, userCatNames),
     isGuest ? getGuestFrequentItems(guestExpenses) : getFrequentItems(ctx),
   ])
-  const route: RouterOutput = await routeQuery({ question, apiKey, cal, availableCategories, frequentItems })
+  const route: RouterOutput = await routeQuery({ question, apiKey, cal, availableCategories, frequentItems, customFields })
   console.log('[query-expenses] route:', JSON.stringify(route))
 
   if (route.action === 'out_of_scope') {
@@ -65,7 +90,7 @@ export default defineEventHandler(async (event) => {
   let summaryText: string | null = null
   if (route.action === 'reasoning_analysis') {
     try {
-      reasoning = await runReasoning({ question, apiKey, range, filters: plan.queryItems, excludeFilters: plan.excludeItems, getRows })
+      reasoning = await runReasoning({ question, apiKey, range, filters: plan.queryItems, excludeFilters: plan.excludeItems, getRows, customFields })
       plan.queryType = reasoning.mode === 'include' ? 'list' : 'total'
       plan.queryItems = []
       plan.excludeItems = undefined // reasoning.rows 已排除過

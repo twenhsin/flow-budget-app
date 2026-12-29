@@ -12,12 +12,17 @@ export interface ExpenseRow {
   amount: number
   category: string
   created_at: string
+  /** 自訂欄位值，key 為欄位 id（已刪除欄位的舊值不會被任何篩選比對到） */
+  custom_data?: Record<string, string> | null
 }
 
 export interface QueryFilter {
-  type: string // 'category' | 'nameKeyword'
+  type: string // 'category' | 'nameKeyword' | 'field'
   value: string
   expandedKeywords?: string[]
+  /** type=field：欄位 id 與比對方式（單選精準、文字包含） */
+  fieldId?: string
+  fieldType?: 'text' | 'select'
 }
 
 export interface QueryPlan {
@@ -71,7 +76,7 @@ export function dbRowSource(client: any, userId: string): RowSource {
     for (let offset = 0; ; offset += PAGE_SIZE) {
       const { data, error } = await client
         .from('expenses')
-        .select('id, name, amount, category, created_at')
+        .select('id, name, amount, category, created_at, custom_data')
         .eq('user_id', userId)
         .gte('created_at', from)
         .lt('created_at', toExclusive)
@@ -94,9 +99,14 @@ const sumAmount = (arr: { amount: number }[]) => arr.reduce((s, r) => s + r.amou
 const keywordsOf = (q: QueryFilter) =>
   Array.isArray(q.expandedKeywords) && q.expandedKeywords.length > 0 ? q.expandedKeywords : [q.value]
 
-/** category 精準比對；其餘以品項名稱包含任一關鍵字（不分大小寫）比對 */
+/** category 精準比對；field 依自訂欄位值比對（單選精準、文字包含）；其餘以品項名稱包含任一關鍵字（不分大小寫）比對 */
 export const matchesFilter = (r: ExpenseRow, q: QueryFilter) => {
   if (q.type === 'category') return r.category === q.value
+  if (q.type === 'field') {
+    const v = q.fieldId ? r.custom_data?.[q.fieldId] : undefined
+    if (typeof v !== 'string' || !v) return false
+    return q.fieldType === 'select' ? v === q.value : v.toLowerCase().includes(q.value.toLowerCase())
+  }
   const name = r.name.toLowerCase()
   return keywordsOf(q).some(kw => name.includes(kw.toLowerCase()))
 }

@@ -28,12 +28,27 @@ if (!process.env.OPENAI_API_KEY) {
 Date.now = () => Date.parse('2026-12-26T04:30:00Z')
 const handler = (await import(pathToFileURL(path.join(ROOT, 'server/api/query-expenses.post.ts')).href)).default
 
+// 自訂欄位：帳本附上備註與支付方式（支付方式為列表隱藏，推理與查帳仍須使用，決策 B）
+const customFields = [
+  { id: 'f-note', user_id: USER_ID, name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 0 },
+  { id: 'f-pay', user_id: USER_ID, name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay'], is_visible: false, sort_order: 1 },
+]
+const CUSTOM = {
+  e01: { 'f-pay': '刷卡' },
+  e02: { 'f-pay': '現金', 'f-note': '請同事' },
+  e05: { 'f-note': '自己喝' },
+  e06: { 'f-pay': '刷卡', 'f-note': '請客戶' },
+  e09: { 'f-pay': '刷卡' },
+  e14: { 'f-pay': 'Line Pay' },
+}
+const ledger = expenses.map(e => ({ ...e, custom_data: CUSTOM[e.id] ?? {} }))
 const mine = expenses.filter(e => e.user_id === USER_ID)
 const byId = Object.fromEntries(mine.map(e => [e.id, e]))
 const inRange = (from, to) => mine.filter(e => e.created_at >= from && e.created_at < to).map(e => e.id)
 const DEC = inRange('2026-12-01', '2026-12-27')
 const NOV = inRange('2026-11-01', '2026-12-01')
 const sumIds = ids => ids.reduce((s, id) => s + byId[id].amount, 0)
+const CARD_DEC = ['e01', 'e06', 'e09']
 
 // 固定／日常支出：任何「額外」「不必要」「非固定」判斷都不應挑到
 const REGULAR_DEC = ['e15', 'e12', 'e01', 'e13', 'e03', 'e02'] // 房租、電信費、池上便當×2、捷運、星巴克拿鐵
@@ -49,6 +64,10 @@ const CASES = [
   { q: '撇除舒壓，額外消費多少錢', mode: 'include', period: DEC, preExclude: '舒壓', mustPick: ['e09'], mustNotPick: REGULAR_DEC },
   // 否定詞但無主觀詞：快車道由程式直接扣除，不需推理
   { q: '撇除舒壓，本月花多少', structured: true, period: DEC, preExclude: '舒壓' },
+  // 自訂欄位：依備註判斷請客；支付方式由程式精準加總或扣除
+  { q: '這個月哪些是我請客的消費', mode: 'include', period: DEC, mustPick: ['e02', 'e06'], mustNotPick: ['e05', 'e01', 'e09', 'e15'] },
+  { q: '這個月刷卡花多少', fieldTotal: sumIds(CARD_DEC) },
+  { q: '扣掉刷卡本月花多少', fieldTotal: sumIds(DEC) - sumIds(CARD_DEC), note: `已排除刷卡（3 筆，$${sumIds(CARD_DEC).toLocaleString('en-US')}）` },
 ]
 
 // 同時執行多題，於整個執行期間關閉 server log（逐題切換 console.log 會互相覆蓋）
@@ -60,7 +79,7 @@ async function ask(question) {
   {
     return await handler({
       body: { question, userCategories: customCategories },
-      client: mockClient({ expenses: structuredClone(expenses), categories: customCategories.map(name => ({ user_id: USER_ID, name })) }, { id: USER_ID }),
+      client: mockClient({ expenses: structuredClone(ledger), categories: customCategories.map(name => ({ user_id: USER_ID, name })), user_custom_fields: customFields }, { id: USER_ID }),
       user: { id: USER_ID },
     })
   }
@@ -70,6 +89,13 @@ function check(c, r) {
   const errs = []
   const excludedIds = c.preExclude ? c.period.filter(id => byId[id].category === c.preExclude) : []
   const preNote = c.preExclude ? `排除${c.preExclude}（${excludedIds.length} 筆，$${sumIds(excludedIds).toLocaleString('en-US')}）` : ''
+
+  if ('fieldTotal' in c) {
+    if (r.action !== 'structured_query') return [`action=${r.action}（預期 structured_query）`]
+    if (r.total !== c.fieldTotal) errs.push(`total=${r.total}（預期 ${c.fieldTotal}）`)
+    if (c.note && !r.summary_text?.includes(c.note)) errs.push(`summary_text 應說明「${c.note}」，實得：${r.summary_text}`)
+    return errs
+  }
 
   if (c.structured) {
     if (r.action !== 'structured_query') return [`action=${r.action}（預期 structured_query）`]

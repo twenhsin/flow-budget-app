@@ -36,8 +36,13 @@ const { CATEGORY_NAMES } = await imp('constants/categories.ts')
 const cal = getTwCalendar()
 const availableCategories = [...new Set([...CATEGORY_NAMES, ...customCategories])]
 const frequentItems = getGuestFrequentItems(guestExpenses)
+// 所有題目都帶入自訂欄位（支付方式為列表隱藏，仍須可查，決策 B），同時驗證欄位注入不影響既有判斷
+const customFields = [
+  { id: 'f-note', name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 0 },
+  { id: 'f-pay', name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay'], is_visible: false, sort_order: 1 },
+]
 
-// ─── 24 題 ───────────────────────────────────────────────────────────────────
+// ─── 28 題 ───────────────────────────────────────────────────────────────────
 // 欄位皆為「必須符合」；陣列代表可接受值之一。filters 為子集比對（matched：matchedItems 必須包含）
 const S = 'structured_query'
 const CASES = [
@@ -69,6 +74,11 @@ const CASES = [
   { q: '撇除舒壓，本月花多少', action: S, view: ['total', 'list'], time: 'this_month', filters: [{ type: 'category', value: '舒壓', negate: true }], noPositive: true },
   { q: '除了舒壓以外這個月花了多少', action: S, view: ['total', 'list'], filters: [{ type: 'category', value: '舒壓', negate: true }], noPositive: true },
   { q: '扣掉房租，上個月花多少', action: S, view: ['total', 'list'], time: 'last_month', filters: [{ type: 'keyword', value: '房租', negate: true }], noPositive: true },
+  // 自訂欄位：單選選項走快車道欄位篩選；需理解備註意思的走推理
+  { q: '這個月刷卡花多少', action: S, view: ['total', 'list'], time: 'this_month', filters: [{ type: 'field', value: '刷卡' }] },
+  { q: '扣掉刷卡本月花多少', action: S, view: ['total', 'list'], time: 'this_month', filters: [{ type: 'field', value: '刷卡', negate: true }], noPositive: true },
+  { q: '上個月用 line pay 付了多少', action: S, view: ['total', 'list'], time: 'last_month', filters: [{ type: 'field', value: 'Line Pay' }] },
+  { q: '哪些是我請客的消費', action: 'reasoning_analysis' },
 ]
 
 const oneOf = (v, exp) => (Array.isArray(exp) ? exp : [exp]).includes(v)
@@ -98,7 +108,7 @@ function check(c, r, derived) {
 
 const results = await Promise.all(CASES.map(async (c) => {
   try {
-    const r = await routeQuery({ question: c.q, apiKey, cal, availableCategories, frequentItems })
+    const r = await routeQuery({ question: c.q, apiKey, cal, availableCategories, frequentItems, customFields })
     const derived = routerToPlan(r, cal)
     return { c, r, derived, errs: check(c, r, derived) }
   }

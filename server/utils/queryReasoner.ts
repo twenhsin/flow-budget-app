@@ -1,3 +1,4 @@
+import { liveCustomData, type CustomField } from '../../constants/customFields'
 import { buildReasoningPrompt } from './promptBuilder'
 import { addDays, TW_MS, type TimeRange } from './queryDates'
 import { matchesFilter, type ExpenseRow, type QueryFilter, type RowSource } from './queryExecutor'
@@ -40,9 +41,19 @@ const twMonthDay = (iso: string) => {
   return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`
 }
 
-/** 壓縮為「代號 | MM/DD | 品項 | 類別 | $金額」；品項去除換行與分隔符，避免破壞格式或夾帶指令 */
-const toLine = (code: string, r: ExpenseRow) =>
-  `${code} | ${twMonthDay(r.created_at)} | ${r.name.replace(/[|\n\r]/g, ' ').slice(0, 30)} | ${r.category} | ${fmtAmount(r.amount)}`
+/** 使用者自填文字：去除換行、分隔符與控制字元並截斷，避免破壞明細格式或夾帶指令 */
+const cleanCell = (s: string, max: number) =>
+  s.replace(/[|\n\r\t\u0000-\u001f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
+
+/**
+ * 壓縮為「代號 | MM/DD | 品項 | 類別 | $金額 | 欄位:值…」
+ * 只附現存欄位（含列表隱藏的欄位；已刪除欄位的舊值忽略）且有填值的部分
+ */
+export const toLine = (code: string, r: ExpenseRow, customFields: CustomField[] = []) => {
+  const data = liveCustomData(r.custom_data, customFields)
+  const extras = customFields.filter(f => data[f.id]).map(f => ` | ${cleanCell(f.name, 10)}:${cleanCell(data[f.id], 30)}`).join('')
+  return `${code} | ${twMonthDay(r.created_at)} | ${cleanCell(r.name, 30)} | ${cleanCell(r.category, 20)} | ${fmtAmount(r.amount)}${extras}`
+}
 
 /** 依上限分配本期與前期筆數：前期最多 50 筆，任一方用不完的額度讓給另一方 */
 export function allocateLines(currentCount: number, previousCount: number, limit = REASONING_LINE_LIMIT) {
@@ -77,8 +88,10 @@ export async function runReasoning(opts: {
   /** 否定詞指定的排除條件（撇除舒壓…），在交給 AI 前先移除 */
   excludeFilters?: QueryFilter[]
   getRows: RowSource
+  /** 使用者自訂欄位：明細行附帶欄位值供 AI 判斷（例如備註「請同事」） */
+  customFields?: CustomField[]
 }): Promise<ReasoningResult> {
-  const { question, apiKey, range, filters, excludeFilters = [], getRows } = opts
+  const { question, apiKey, range, filters, excludeFilters = [], getRows, customFields = [] } = opts
   const isExcluded = (r: ExpenseRow) => excludeFilters.some(f => matchesFilter(r, f))
   const applyFilters = (rows: ExpenseRow[]) => rows
     .filter(r => !isExcluded(r))
@@ -112,10 +125,11 @@ export async function runReasoning(opts: {
   const prompt = buildReasoningPrompt({
     currentLabel: `${range.currentLabel}（${range.dateFrom} ～ ${range.dateTo}）`,
     previousLabel: `${range.previousLabel}（${range.compareFrom} ～ ${range.compareTo}）`,
-    currentLines: current.map((r, i) => toLine(`T${i + 1}`, r)),
-    previousLines: previous.map((r, i) => toLine(`P${i + 1}`, r)),
+    currentLines: current.map((r, i) => toLine(`T${i + 1}`, r, customFields)),
+    previousLines: previous.map((r, i) => toLine(`P${i + 1}`, r, customFields)),
     truncated,
     preExcludedLabels: preExcluded.labels,
+    fieldNames: customFields.map(f => cleanCell(f.name, 10)),
   })
 
   const res = await fetch('https://api.openai.com/v1/chat/completions', {

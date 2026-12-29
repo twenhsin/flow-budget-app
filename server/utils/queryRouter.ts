@@ -1,3 +1,4 @@
+import type { CustomField } from '../../constants/customFields'
 import { buildQueryRouterPrompt, type ItemCategory } from './promptBuilder'
 import { resolveTimeRange, TIME_PRESETS, type TimePreset, type TwCalendar } from './queryDates'
 import type { QueryFilter, QueryPlan } from './queryExecutor'
@@ -20,12 +21,22 @@ export interface Clarification {
   options: { label: string; refined_query: string }[]
 }
 
+export interface RouterFilter {
+  type: 'category' | 'keyword' | 'field'
+  value: string
+  matchedItems: string[]
+  negate: boolean
+  /** type=field：欄位 id 與類型（單選精準比對、文字包含比對） */
+  fieldId?: string
+  fieldType?: 'text' | 'select'
+}
+
 export interface RouterOutput {
   action: QueryAction
   time: TimePreset
   dateFrom?: string
   dateTo?: string
-  filters: { type: 'category' | 'keyword'; value: string; matchedItems: string[]; negate: boolean }[]
+  filters: RouterFilter[]
   view: string
   n: number | null
   title: string
@@ -43,8 +54,10 @@ export async function routeQuery(opts: {
   cal: TwCalendar
   availableCategories: string[]
   frequentItems: ItemCategory[]
+  /** 使用者自訂欄位（含列表隱藏的欄位，決策 B） */
+  customFields?: CustomField[]
 }): Promise<RouterOutput> {
-  const { question, apiKey, cal, availableCategories, frequentItems } = opts
+  const { question, apiKey, cal, availableCategories, frequentItems, customFields = [] } = opts
 
   let res: Response
   try {
@@ -57,7 +70,7 @@ export async function routeQuery(opts: {
         response_format: { type: 'json_object' },
         max_tokens: 600,
         messages: [
-          { role: 'system', content: buildQueryRouterPrompt({ today: cal.today, availableCategories, frequentItems }) },
+          { role: 'system', content: buildQueryRouterPrompt({ today: cal.today, availableCategories, frequentItems, customFields }) },
           { role: 'user', content: `使用者問題：${question}` },
         ],
       }),
@@ -85,30 +98,57 @@ export async function routeQuery(opts: {
     throw createError({ statusCode: 502, message: '無法解析 GPT 回應' })
   }
 
-  return applyNegationGuard(normalizeRouterOutput(parsed, availableCategories, frequentItems), question, availableCategories, frequentItems)
+  return applyNegationGuard(normalizeRouterOutput(parsed, availableCategories, frequentItems, customFields), question, availableCategories, frequentItems, customFields)
 }
 
-/** 驗證 GPT 輸出：未知值退回安全預設、類別必須存在、matchedItems 必須來自真實帳本 */
+const normText = (s: string) => s.replace(/\s+/g, '').toLowerCase()
+
+/** 單選欄位的選項比對（忽略大小寫與空白）→ 回傳該欄位與正式選項寫法 */
+function findOption(value: string, customFields: CustomField[], fieldName?: string) {
+  for (const f of customFields) {
+    if (f.field_type !== 'select' || (fieldName && f.name !== fieldName)) continue
+    const option = f.options.find(o => normText(o) === normText(value))
+    if (option) return { field: f, option }
+  }
+  return null
+}
+
+const fieldFilter = (f: CustomField, value: string, negate: boolean): RouterFilter =>
+  ({ type: 'field', value, matchedItems: [], negate, fieldId: f.id, fieldType: f.field_type })
+
+/** 驗證 GPT 輸出：未知值退回安全預設、類別必須存在、matchedItems 必須來自真實帳本、欄位與選項必須存在 */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function normalizeRouterOutput(p: any, availableCategories: string[], frequentItems: ItemCategory[]): RouterOutput {
+export function normalizeRouterOutput(p: any, availableCategories: string[], frequentItems: ItemCategory[], customFields: CustomField[] = []): RouterOutput {
   if (p?.error === 'off_topic') p = { action: 'out_of_scope' }
   const action: QueryAction = ACTIONS.includes(p?.action) ? p.action : 'structured_query'
   const knownNames = frequentItems.map(i => i.name)
   const cats = new Set(availableCategories)
 
-  const filters: RouterOutput['filters'] = (Array.isArray(p?.filters) ? p.filters : [])
+  const filters: RouterFilter[] = (Array.isArray(p?.filters) ? p.filters : [])
     .filter((f: { value?: unknown }) => typeof f?.value === 'string' && f.value.trim())
-    .map((f: { type?: string; value: string; matchedItems?: unknown; negate?: unknown }) => {
+    .map((f: { type?: string; field?: unknown; value: string; matchedItems?: unknown; negate?: unknown }): RouterFilter | null => {
       const negate = f.negate === true
+      // 自訂欄位：欄位須存在（已刪除的欄位不算）；單選值須為選項之一，文字值為要包含的字
+      if (f.type === 'field') {
+        const def = customFields.find(c => c.name === f.field || c.id === f.field)
+        if (!def) return null
+        if (def.field_type === 'text') return fieldFilter(def, f.value.trim().slice(0, 30), negate)
+        const hit = findOption(f.value, [def])
+        return hit ? fieldFilter(def, hit.option, negate) : null
+      }
+      // AI 把單選選項（「刷卡」）當成品項或類別時，改為欄位篩選（同名類別或帳本品項優先）
+      const asOption = !cats.has(f.value) && !knownNames.some(n => n.toLowerCase().includes(f.value.toLowerCase())) ? findOption(f.value, customFields) : null
+      if (asOption) return fieldFilter(asOption.field, asOption.option, negate)
       // 類別不存在時降級為品項關鍵字，避免查無資料
       if (f.type === 'category' && cats.has(f.value)) return { type: 'category' as const, value: f.value, matchedItems: [], negate }
       const matched = (Array.isArray(f.matchedItems) ? f.matchedItems : [])
         .filter((m): m is string => typeof m === 'string' && knownNames.some(n => n.toLowerCase().includes(m.toLowerCase())))
       return { type: 'keyword' as const, value: f.value, matchedItems: [...new Set(matched)], negate }
     })
+    .filter((f: RouterFilter | null): f is RouterFilter => f !== null)
     // 排除條件必須是真實存在的東西（類別、或帳本裡有的品項）；
     // 「額外消費」「非固定支出」這類主觀詞比對不到任何品項，不能當排除條件，交給推理模式判斷
-    .filter((f: RouterOutput['filters'][number]) => !f.negate || f.type === 'category' || f.matchedItems.length > 0
+    .filter((f: RouterFilter) => !f.negate || f.type === 'category' || f.type === 'field' || f.matchedItems.length > 0
       || knownNames.some(n => n.toLowerCase().includes(f.value.toLowerCase())))
 
   const clar = p?.clarification
@@ -148,8 +188,9 @@ const SUBJECTIVE_RE = /(額外|不必要|非必要|沒必要|異常|非固定|�
  * 1. 否定詞後方 6 字內出現的篩選詞強制改為排除
  * 2. 否定詞後方緊接真實類別或常買品項、但 AI 漏列時，自動補一個排除條件
  * 3. 有排除條件但沒有主觀詞（例如「撇除舒壓本月花多少」）→ 程式可直接計算，改走 structured_query
+ * 單選欄位的選項（「扣掉刷卡」）也是候選排除條件
  */
-export function applyNegationGuard(r: RouterOutput, question: string, availableCategories: string[] = [], frequentItems: ItemCategory[] = []): RouterOutput {
+export function applyNegationGuard(r: RouterOutput, question: string, availableCategories: string[] = [], frequentItems: ItemCategory[] = [], customFields: CustomField[] = []): RouterOutput {
   // 否定範圍：否定詞之後到第一個標點或「以外／之外」為止，且最多 6 字（「撇除舒壓，額外消費」只否定舒壓）
   const scopes: { start: number; end: number }[] = []
   for (const m of question.matchAll(NEGATION_RE)) {
@@ -168,16 +209,17 @@ export function applyNegationGuard(r: RouterOutput, question: string, availableC
 
   // AI 漏列：類別優先、長詞優先比對（避免「交通」誤中「交通費」以外的詞）
   const listed = new Set(filters.map(f => f.value.toLowerCase()))
-  const candidates = [
-    ...availableCategories.map(value => ({ type: 'category' as const, value })),
-    ...frequentItems.map(i => ({ type: 'keyword' as const, value: i.name })),
+  const candidates: RouterFilter[] = [
+    ...availableCategories.map(value => ({ type: 'category' as const, value, matchedItems: [], negate: true })),
+    ...frequentItems.map(i => ({ type: 'keyword' as const, value: i.name, matchedItems: [], negate: true })),
+    ...customFields.filter(f => f.field_type === 'select').flatMap(f => f.options.map(o => fieldFilter(f, o, true))),
   ].sort((a, b) => b.value.length - a.value.length)
   for (const c of candidates) {
     const v = c.value.toLowerCase()
     if (!v || listed.has(v) || !afterNegation(q.indexOf(v))) continue
     // 已被更長的詞涵蓋（例如已列「泰式按摩」就不再補「按摩」）
     if ([...listed].some(l => l.includes(v))) continue
-    filters.push({ type: c.type, value: c.value, matchedItems: [], negate: true })
+    filters.push(c)
     listed.add(v)
   }
 
@@ -193,9 +235,11 @@ export function applyNegationGuard(r: RouterOutput, question: string, availableC
 export function routerToPlan(r: RouterOutput, cal: TwCalendar) {
   const range = resolveTimeRange(r.time, cal, { dateFrom: r.dateFrom, dateTo: r.dateTo })
 
-  const toQuery = (f: RouterOutput['filters'][number]): QueryFilter => f.type === 'category'
+  const toQuery = (f: RouterFilter): QueryFilter => f.type === 'category'
     ? { type: 'category', value: f.value }
-    : { type: 'nameKeyword', value: f.value, expandedKeywords: [...new Set([f.value, ...f.matchedItems])] }
+    : f.type === 'field'
+      ? { type: 'field', value: f.value, fieldId: f.fieldId, fieldType: f.fieldType }
+      : { type: 'nameKeyword', value: f.value, expandedKeywords: [...new Set([f.value, ...f.matchedItems])] }
   // 正向篩選決定「看什麼」，反向篩選（negate）在所有計算前先移除
   const queryItems: QueryFilter[] = r.filters.filter(f => !f.negate).map(toQuery)
   const excludeItems: QueryFilter[] = r.filters.filter(f => f.negate).map(toQuery)
