@@ -57,6 +57,19 @@
     </div>
     <div v-if="queryError" class="query-error-toast">{{ queryError }}</div>
     <QuotaModal v-if="quotaModalReason" :reason="quotaModalReason" @close="quotaModalReason = null" />
+
+    <!-- 模糊意圖提問：沒有金額、像是「增加消費地點」→ 問使用者要建欄位還是記帳 -->
+    <Transition name="fade">
+      <div v-if="intentName" class="intent-overlay" @click.self="retypeExpense">
+        <div class="intent-card">
+          <p class="intent-text">您是想新增「{{ intentName }}」自訂欄位，還是要記錄一筆消費呢？</p>
+          <div class="intent-actions">
+            <button class="intent-btn intent-btn--soft" @click="retypeExpense">重新輸入消費</button>
+            <button class="intent-btn intent-btn--primary" @click="goCreateField">前往新增欄位</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -64,7 +77,7 @@
 import type { HomeTab } from '~/types'
 import { getGuestExpenses } from '~/composables/useGuestExpenses'
 import { getGuestCustomFields } from '~/composables/useCustomFields'
-import { detectFieldCommand, type FieldCommandResult } from '~/constants/customFields'
+import { checkFieldDraft, detectFieldCommand, detectFieldIntent, isIncomeLike, type FieldCommandResult } from '~/constants/customFields'
 
 definePageMeta({ layout: 'default' })
 
@@ -72,7 +85,7 @@ const user = useSupabaseUser()
 const { clearRecords, addRecord, parseTextEntry, parseTextEntryAI } = useRecords()
 const { categories } = useUserCategories()
 const { checkQuota, incrementQuota } = useQuota()
-const { proposeField, applyFieldCommand, fieldToast } = useCustomFields()
+const { customFields, load: loadCustomFields, proposeField, applyFieldCommand, pendingFieldDraft, fieldToast } = useCustomFields()
 const quotaModalReason = ref<'quota' | 'expired' | null>(null)
 const quotaRemaining = ref<number | null>(null)
 
@@ -151,6 +164,30 @@ const showQueryError = (msg: string, ms = 4000) => {
   setTimeout(() => { queryError.value = '' }, ms)
 }
 
+// 模糊意圖提問（紀錄 Tab）：「增加消費地點」這類沒有金額的句子
+const intentName = ref('')
+const intentText = ref('')
+
+const retypeExpense = () => {
+  inputValue.value = intentText.value
+  intentName.value = ''
+  nextTick(() => textInput.value?.focus())
+}
+
+// 直接以屬性詞產生文字欄位提案（不呼叫 AI），同樣經過護欄，進「新增欄位」確認頁後可再改類型與選項
+const goCreateField = async () => {
+  const name = intentName.value
+  intentName.value = ''
+  await loadCustomFields()
+  const check = checkFieldDraft({ name, field_type: 'text', options: [] }, customFields.value)
+  if (!check.ok) {
+    showQueryError(check.message, 6000)
+    return
+  }
+  pendingFieldDraft.value = check.field
+  navigateTo('/record?mode=field')
+}
+
 const handleSubmit = async () => {
   const val = inputValue.value.trim()
   if (!val || isQuerying.value) return
@@ -164,6 +201,15 @@ const handleSubmit = async () => {
     const message = await proposeField(val)
     isQuerying.value = false
     if (message) showQueryError(message, 6000)
+    return
+  }
+
+  // 紀錄 Tab：沒有金額、像是「新增／增加／建立＋屬性詞」→ 先問意圖，不送 AI、不扣額度
+  const attr = activeTab.value === 'record' ? detectFieldIntent(val) : null
+  if (attr && !isIncomeLike(attr)) {
+    inputValue.value = ''
+    intentText.value = val
+    intentName.value = attr
     return
   }
 
@@ -448,6 +494,66 @@ const goCamera = () => {
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
+}
+
+.intent-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+  background: var(--overlay);
+  backdrop-filter: blur(4px);
+  padding: 24px;
+}
+
+.intent-card {
+  width: 100%;
+  max-width: 382px;
+  padding: 24px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-modal);
+}
+
+.intent-text {
+  font-size: var(--size-body);
+  color: var(--text);
+  line-height: 1.6;
+  margin-bottom: 20px;
+}
+
+.intent-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.intent-btn {
+  flex: 1;
+  padding: 10px;
+  border-radius: var(--radius-pill);
+  font-family: 'Noto Sans TC', sans-serif;
+  font-size: var(--size-body);
+  cursor: pointer;
+  transition: all 0.18s;
+}
+
+.intent-btn--soft {
+  border: 1px solid var(--border-accent);
+  background: transparent;
+  color: var(--accent);
+}
+
+.intent-btn--primary {
+  border: none;
+  background: var(--accent);
+  color: white;
+  box-shadow: var(--shadow-btn);
+}
+
+.intent-btn:active {
+  transform: scale(0.97);
 }
 
 .query-error-toast {

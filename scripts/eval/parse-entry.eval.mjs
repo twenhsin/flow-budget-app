@@ -34,9 +34,11 @@ const categories = ['寵物', '舒壓'].map(name => ({ user_id: USER, name }))
 const customFields = [
   { id: 'f-note', user_id: USER, name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 0 },
   { id: 'f-pay', user_id: USER, name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay'], is_visible: false, sort_order: 1 },
+  { id: 'f-place', user_id: USER, name: '消費地點', field_type: 'text', options: [], is_visible: true, sort_order: 2 },
 ]
 
 // expect：依序比對每一筆 [品項需包含的字, 金額, (可選)類別, (可選)custom_data]；未指定 custom_data 時必須為空
+// exactItem：品項必須完全相等（驗證殘留字詞清洗）
 const CASES = [
   { q: '菜市場45+120+60', expect: [['菜市場', 225, '餐飲']] },
   { q: '衣服120舒壓200雞腿80牛奶90', expect: [['衣服', 120], ['舒壓', 200], ['雞腿', 80], ['牛奶', 90]] },
@@ -53,6 +55,13 @@ const CASES = [
   { q: '午餐150刷卡 晚餐200現金', expect: [['午餐', 150, null, { 'f-pay': '刷卡' }], ['晚餐', 200, null, { 'f-pay': '現金' }]] },
   { q: '早餐60 午餐120 都用信用卡', expect: [['早餐', 60, null, { 'f-pay': '刷卡' }], ['午餐', 120, null, { 'f-pay': '刷卡' }]] },
   { q: '電影票 350 line pay 備註跟小美看', expect: [['電影', 350, null, { 'f-note': '跟小美看', 'f-pay': 'Line Pay' }]] },
+  { q: '在momo購買掃地機器人11112', exactItem: true, expect: [['掃地機器人', 11112, null, { 'f-place': 'momo' }]] },
+  // 與 prompt 範例不同的寫法，確認不是只背範例
+  { q: '去全聯買衛生紙 199', exactItem: true, expect: [['衛生紙', 199, null, { 'f-place': '全聯' }]] },
+  { q: '於蝦皮購入手機殼250', exactItem: true, expect: [['手機殼', 250, null, { 'f-place': '蝦皮' }]] },
+  { q: '在家樂福買了洗衣精 320 刷卡', exactItem: true, expect: [['洗衣精', 320, null, { 'f-place': '家樂福', 'f-pay': '刷卡' }]] },
+  // 對照組：「到府」不是地點，品項不可被清洗
+  { q: '到府清潔 1500', exactItem: true, expect: [['到府清潔', 1500]] },
 ]
 
 const out = s => process.stdout.write(s + '\n')
@@ -76,7 +85,7 @@ function check(c, r) {
     const e = got[i]
     if (!e) return
     if (JSON.stringify(sortKeys(e.custom_data ?? {})) !== JSON.stringify(sortKeys(custom))) errs.push(`第 ${i + 1} 筆欄位=${JSON.stringify(e.custom_data)}（預期 ${JSON.stringify(custom)}）`)
-    if (!e.item.includes(name)) errs.push(`第 ${i + 1} 筆品項=${e.item}（預期包含 ${name}）`)
+    if (c.exactItem ? e.item !== name : !e.item.includes(name)) errs.push(`第 ${i + 1} 筆品項=${e.item}（預期${c.exactItem ? '' : '包含 '}${name}）`)
     if (e.amount !== amount) errs.push(`第 ${i + 1} 筆金額=${e.amount}（預期 ${amount}）`)
     if (category && e.category !== category) errs.push(`第 ${i + 1} 筆類別=${e.category}（預期 ${category}）`)
   })

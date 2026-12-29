@@ -2,6 +2,44 @@
 
 ## 2026-12-29
 
+### Phase 2 驗收修正（Kelly 手機實測 4 點）
+- **1. 筆記圖示與等距對齊**（`pages/records.vue`）：
+  - 圓圈 Info 圖示改成 Lucide `StickyNote`（20px，線寬與編輯圖示一致）
+  - 右側三欄改包在 `.row-trail` 裡，不用 gap；筆記槽位左側留 12px（＝編輯鈕內距 (44−20)/2），圖示左右留白都是 18px
+  - 沒有備註時，槽位仍保留同寬透明占位，金額照樣對齊
+  - 新增 token `component.record-row.info-slot-gap`，`main.css` 新增 `--record-info-gap`
+- **2. 列表顯示短屬性＋字數限制**：
+  - 新增 `splitFieldDisplay()`（`constants/customFields.ts`）：單選與一般文字欄位印在類別同行，例如「3C產品 · 信用卡 · momo」
+  - 每個值超過 10 字就截斷，完整內容放進筆記氣泡
+  - 名稱含備註、筆記、說明、心得這類的文字欄位，只收在筆記圖示裡
+  - `.row-cat` 改為不換行、超出顯示省略號
+  - **欄位名稱上限由 10 字改為 6 字**（`FIELD_NAME_MAX`）；DB 約束仍是 10，不需要 migration
+  - 確認頁 `RecordTable.vue` 的欄位值也一樣超過 10 字截斷
+- **3. 首頁模糊意圖提問**（`pages/index.vue`）：
+  - 新增 `detectFieldIntent()`：紀錄 Tab 輸入沒有數字的「新增／增加／建立＋屬性詞」（例如「增加消費地點」），會跳出提問框：「您是想新增「消費地點」自訂欄位，還是要記錄一筆消費呢？」
+  - 「前往新增欄位」：直接用屬性詞產生文字欄位提案（不呼叫 AI、經過護欄），進入「新增欄位」確認頁
+  - 「重新輸入消費」：把原句放回輸入框
+  - 整個流程不送 AI、不扣額度；屬性詞是收入類時不跳提問框
+- **4. 品項殘留字詞清洗**：
+  - `stripFieldText()`（`server/utils/customFields.ts`）移除欄位值時，連同緊接在前的「在／於／去／到」一起移除
+  - 有萃取到欄位值時，再清掉句首的「購買／購入／買了」；單獨的「買」要剩下 3 字以上才移除，保留「買菜」
+  - 「到府清潔」這類介系詞後面不是欄位值的品項，不受影響
+  - `buildParsePrompt()` 補上地點類欄位規則：「在／於／去／到＋店名」就算有提到消費地點
+  - 原本 GPT 不會從「在momo購買…」抽出 momo，兩輪都失敗，補規則後通過
+- **測試**：
+  - `custom-fields.test` 新增 4 項（名稱上限、模糊意圖、列表分流、品項清洗），共 21/21
+  - `parse-entry.eval` 新增「消費地點」欄位與 5 題：
+    - 「在momo購買掃地機器人11112」
+    - 3 題換句話說的地點寫法，確認不是只背 prompt 範例
+    - 對照組「到府清潔」
+  - 新增題目要求品項完全相等，連續兩輪 20/20
+  - `field-command.eval` 11/11
+  - 其他無退步：查帳欄位 9/9、記帳確定性 14/14、推理確定性 26/26
+- **檢查**：
+  - 寫死值掃描：各檔違規數不變
+  - `npm run build` 通過
+  - `nuxi typecheck` 維持既有 16 個錯誤
+
 ### Phase 2：動態自訂欄位系統（三個 commit）
 - **Commit 1｜資料層與記帳解析**（`ab64e1d`）：
   - `supabase/migrations/004_custom_fields.sql`：新增 `user_custom_fields` 和 `expenses.custom_data`，Kelly 已在 Supabase 執行

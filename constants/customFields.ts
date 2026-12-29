@@ -21,10 +21,13 @@ export interface CustomField {
 export type CustomFieldDraft = Pick<CustomField, 'name' | 'field_type' | 'options'>
 
 export const MAX_CUSTOM_FIELDS = 3
-export const FIELD_NAME_MAX = 10
+/** 欄位名稱上限 6 字：紀錄列表與 Info 氣泡在 375px 窄螢幕不換行 */
+export const FIELD_NAME_MAX = 6
 export const FIELD_OPTION_MAX = 10
 export const FIELD_OPTIONS_LIMIT = 8
 export const FIELD_VALUE_MAX = 50
+/** 紀錄列表類別同行顯示的欄位值上限（超過截斷加「…」，完整內容收在筆記圖示氣泡） */
+export const FIELD_INLINE_MAX = 10
 
 // 會改變交易性質（收入、資產）的詞：一律攔截
 const INCOME_RE = /收入|進帳|入帳|薪水|薪資|月薪|年薪|工資|獎金|存款|儲蓄|存錢|餘額|資產|淨值|負債|收款|股息|利息|分紅|退款/
@@ -105,6 +108,52 @@ export function checkFieldDraft(draft: { name?: unknown; field_type?: unknown; o
   // 單選卻沒有任何選項時，改為文字欄位（之後可在確認卡片或欄位設定補選項）
   const field_type = draft.field_type === 'select' && options.length ? 'select' : 'text'
   return { ok: true, field: { name, field_type, options: field_type === 'select' ? options : [] } }
+}
+
+/**
+ * 首頁「紀錄」輸入的模糊意圖：沒有金額、但像是「新增／增加／建立＋屬性詞」（「增加消費地點」）
+ * 回傳屬性詞（可能的欄位名稱），不是則回傳 null。含「欄位」的明確指令由 detectFieldCommand() 處理。
+ */
+export function detectFieldIntent(text: string): string | null {
+  const t = String(text ?? '').trim()
+  if (!t || /[0-9０-９]/.test(t) || /欄位/.test(t)) return null
+  const m = t.match(/^(?:請|幫我|我想|我要|想)?(?:新增|增加|建立|加入|設定)(?:一個|一組|個)?\s*[「『"]?([^\s，,。！!？?「」『』"]{2,6})[」』"]?$/)
+  return m ? m[1] : null
+}
+
+/** 備註類欄位（或其他長文字）：不印在紀錄列表的類別同行，收在右側筆記圖示 */
+const NOTE_NAME_RE = /備註|筆記|註記|說明|心得|memo|note/i
+export const isNoteField = (f: Pick<CustomField, 'name' | 'field_type'>) => f.field_type === 'text' && NOTE_NAME_RE.test(f.name)
+
+export interface FieldDisplay {
+  /** 類別同行顯示的短屬性值（已截斷） */
+  inline: string[]
+  /** 筆記圖示氣泡的內容：備註類欄位＋被截斷的短屬性（完整值） */
+  notes: { name: string; value: string }[]
+}
+
+/**
+ * 紀錄列表的自訂欄位分流（只看「列表顯示」開啟的現存欄位，決策 B／C）
+ * 單選與一般文字欄位 → 類別同行（超過 FIELD_INLINE_MAX 字截斷）；備註類 → 筆記圖示
+ */
+export function splitFieldDisplay(data: unknown, fields: CustomField[]): FieldDisplay {
+  const live = liveCustomData(data, fields)
+  const out: FieldDisplay = { inline: [], notes: [] }
+  for (const f of fields) {
+    const v = live[f.id]?.trim()
+    if (!f.is_visible || !v) continue
+    if (isNoteField(f)) {
+      out.notes.push({ name: f.name, value: v })
+      continue
+    }
+    const chars = [...v]
+    if (chars.length > FIELD_INLINE_MAX) {
+      out.inline.push(`${chars.slice(0, FIELD_INLINE_MAX).join('')}…`)
+      out.notes.push({ name: f.name, value: v })
+    }
+    else out.inline.push(v)
+  }
+  return out
 }
 
 /** 只保留現存欄位的值（決策 C：刪除欄位後舊值留在資料庫，但畫面與 AI 一律忽略） */

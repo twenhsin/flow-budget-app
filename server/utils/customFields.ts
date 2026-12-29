@@ -1,6 +1,7 @@
 import {
   checkFieldDraft,
   cleanFieldOptions,
+  FIELD_NAME_MAX,
   FIELD_REJECT_INCOME,
   FIELD_VALUE_MAX,
   isIncomeLike,
@@ -33,7 +34,7 @@ export function sanitizeFields(raw: any): CustomField[] {
       const field_type = f.field_type === 'select' && options.length ? 'select' as const : 'text' as const
       return {
         id: f.id.slice(0, 64),
-        name: f.name.trim().slice(0, 10),
+        name: f.name.trim().slice(0, FIELD_NAME_MAX),
         field_type,
         options: field_type === 'select' ? options : [],
         is_visible: f.is_visible !== false,
@@ -86,19 +87,29 @@ export function extractCustomData(aiCustom: unknown, input: string, fields: Cust
   return out
 }
 
+// 介系詞只在緊接著被移除的欄位值時一起移除（「在momo」整段拿掉，「到府清潔」不受影響）
+const PREP = '(?:在|於|去|到)?\\s*'
+// 句首購買動詞（「購買掃地機器人」→「掃地機器人」）；單獨的「買」只在剩餘 3 字以上時移除，保留「買菜」
+const LEAD_BUY_RE = /^(?:購買|購入|買了)\s*/
+const LEAD_BUY_SHORT_RE = /^買\s*(?=\S{3,})/
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 /**
- * 品項名稱不應夾帶欄位內容（「午餐刷卡」→「午餐」、「拿鐵備註請同事」→「拿鐵」）
- * 只移除本筆實際萃取到的值與欄位名稱；移除後若變成空字串則保留原名
+ * 品項名稱不應夾帶欄位內容（「午餐刷卡」→「午餐」、「拿鐵備註請同事」→「拿鐵」、「在momo購買掃地機器人」→「掃地機器人」）
+ * 只移除本筆實際萃取到的值與欄位名稱（連同前面的介系詞）；本筆有萃取到欄位值時才清句首購買動詞；
+ * 移除後若變成空字串則保留原名
  */
 export function stripFieldText(name: string, customData: Record<string, string>, fields: CustomField[]): string {
+  const hit = fields.filter(f => customData[f.id])
+  if (!hit.length) return name
   let out = name
-  const parts = fields.filter(f => customData[f.id]).flatMap(f => [customData[f.id], f.name])
-    .sort((a, b) => b.length - a.length)
+  const parts = hit.flatMap(f => [customData[f.id], f.name]).sort((a, b) => b.length - a.length)
   for (const p of parts) {
-    const next = out.split(p).join(' ').replace(/[\s:：,，、]+/g, ' ').trim()
+    const next = out.replace(new RegExp(PREP + escapeRe(p), 'gi'), ' ').replace(/[\s:：,，、]+/g, ' ').trim()
     if (next) out = next
   }
-  return out.replace(/\s+/g, ' ').trim() || name
+  out = out.replace(/\s+/g, ' ').trim().replace(LEAD_BUY_RE, '').replace(LEAD_BUY_SHORT_RE, '').trim()
+  return out || name
 }
 
 // ─── 建立欄位指令 ─────────────────────────────────────────────────────────────
@@ -126,7 +137,7 @@ export function buildFieldCommandPrompt(existing: CustomField[]): string {
 
 [任務]
 使用者想在記帳紀錄上新增一個自訂欄位。請從使用者訊息中萃取欄位設定。
-- name：欄位名稱（10 字內，不含「欄位」二字，例如「支付方式」「消費地點」「備註」）
+- name：欄位名稱（${FIELD_NAME_MAX} 字內，不含「欄位」二字，例如「支付方式」「消費地點」「備註」）
 - field_type：使用者有列出可選的固定選項時為 "select"，否則為 "text"
 - options：select 時列出使用者提到的選項（原文寫法），text 時給 []
 - 不要自行補充使用者沒提到的選項

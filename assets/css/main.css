@@ -31,6 +31,7 @@
 
   /* Component */
   --record-info-slot: 32px;
+  --record-info-gap: 12px;
 
   /* Radius */
   --radius-lg: 24px;

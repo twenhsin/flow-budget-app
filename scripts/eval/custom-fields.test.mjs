@@ -12,7 +12,7 @@ import { mockClient, mockOpenAI } from './harness/mock-db.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const imp = p => import(pathToFileURL(path.join(ROOT, p)).href)
-const { detectFieldCommand, checkFieldDraft, liveCustomData, FIELD_REJECT_INCOME } = await imp('constants/customFields.ts')
+const { detectFieldCommand, detectFieldIntent, checkFieldDraft, liveCustomData, splitFieldDisplay, FIELD_REJECT_INCOME } = await imp('constants/customFields.ts')
 const { extractCustomData, extractFieldDraft, parseFieldCommand, stripFieldText } = await imp('server/utils/customFields.ts')
 const parseHandler = (await imp('server/api/parse-entry.post.ts')).default
 const commandHandler = (await imp('server/api/field-command.post.ts')).default
@@ -64,6 +64,27 @@ test('護欄：內建欄位、名稱重複、上限 3 個', () => {
   for (const name of ['金額', '品項', '類別', '日期']) assert.equal(checkFieldDraft({ name, field_type: 'text' }, []).reason, 'builtin', name)
   assert.equal(checkFieldDraft({ name: '備註', field_type: 'text' }, FIELDS).reason, 'duplicate')
   assert.equal(checkFieldDraft({ name: '同行者', field_type: 'text' }, [F_NOTE, F_PAY, F_PLACE]).reason, 'limit')
+})
+
+test('欄位名稱上限 6 字（列表與氣泡在 375px 不換行）', () => {
+  assert.equal(checkFieldDraft({ name: '常去的消費地點', field_type: 'text' }, []).reason, 'invalid')
+  assert.equal(checkFieldDraft({ name: '常去消費地點', field_type: 'text' }, []).ok, true)
+})
+
+test('模糊意圖（首頁紀錄 Tab）：沒有金額的「新增／增加／建立＋屬性詞」才問', () => {
+  const cases = { 增加消費地點: '消費地點', 新增支付方式: '支付方式', 幫我建立同行者: '同行者', '新增一個「心情」': '心情' }
+  for (const [t, name] of Object.entries(cases)) assert.equal(detectFieldIntent(t), name, t)
+  for (const t of ['加油', '新增午餐100', '增加消費地點欄位', '今天新增了很多花費', '午餐 150 刷卡', '增加']) assert.equal(detectFieldIntent(t), null, t)
+})
+
+test('紀錄列表分流：短屬性印在類別同行（超過 10 字截斷），備註類與被截斷的完整值收進筆記圖示', () => {
+  const place = { ...F_PLACE, is_visible: true }
+  const fields = [F_NOTE, { ...F_PAY, is_visible: true }, place]
+  const d = splitFieldDisplay({ 'f-pay': '刷卡', 'f-place': 'momo購物網站台灣官方旗艦店', 'f-note': '送媽媽的生日禮物', 'f-deleted': 'x' }, fields)
+  assert.deepEqual(d.inline, ['刷卡', 'momo購物網站台灣…'])
+  assert.deepEqual(d.notes, [{ name: '備註', value: '送媽媽的生日禮物' }, { name: '消費地點', value: 'momo購物網站台灣官方旗艦店' }])
+  // 列表隱藏的欄位（決策 B）兩邊都不顯示
+  assert.deepEqual(splitFieldDisplay({ 'f-pay': '刷卡' }, FIELDS), { inline: [], notes: [] })
 })
 
 test('欄位提案清理：去掉「欄位」字尾、單選無選項改為文字、選項去重', () => {
@@ -130,6 +151,16 @@ test('品項名稱不夾帶欄位內容', () => {
   assert.equal(stripFieldText('午餐刷卡', { 'f-pay': '刷卡' }, FIELDS), '午餐')
   assert.equal(stripFieldText('拿鐵 備註請同事', { 'f-note': '請同事' }, FIELDS), '拿鐵')
   assert.equal(stripFieldText('刷卡', { 'f-pay': '刷卡' }, FIELDS), '刷卡')
+})
+
+test('品項清洗：移除地點後清掉句首介系詞與購買動詞，不誤傷一般品項', () => {
+  const fields = [...FIELDS, F_PLACE]
+  assert.equal(stripFieldText('在momo購買掃地機器人', { 'f-place': 'momo' }, fields), '掃地機器人')
+  assert.equal(stripFieldText('購買掃地機器人', { 'f-place': 'momo' }, fields), '掃地機器人', 'AI 已拿掉地點時仍清購買動詞')
+  assert.equal(stripFieldText('於全聯買衛生紙', { 'f-place': '全聯' }, fields), '衛生紙')
+  assert.equal(stripFieldText('在全聯買菜', { 'f-place': '全聯' }, fields), '買菜', '「買菜」本身是品項')
+  assert.equal(stripFieldText('到府清潔', { 'f-pay': '刷卡' }, fields), '到府清潔', '介系詞不在欄位值前面時不動')
+  assert.equal(stripFieldText('購買掃地機器人', {}, fields), '購買掃地機器人', '沒有萃取到欄位時不動')
 })
 
 test('記帳解析：「拿鐵 70 備註請同事」→ custom_data 以欄位 id 為 key', async () => {

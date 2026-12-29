@@ -47,27 +47,30 @@
             </div>
             <div class="row-info">
               <span class="row-name">{{ record.name }}</span>
-              <span class="row-cat">{{ record.category }}</span>
+              <!-- 類別同行：短屬性欄位（支付方式、消費地點…）以 · 並排，過長截斷 -->
+              <span class="row-cat">{{ [record.category, ...fieldDisplay(record).inline].join(' · ') }}</span>
             </div>
-            <span class="row-amount">-{{ record.amount }}</span>
-            <!-- 固定寬度槽位：有列表顯示欄位的值才渲染 Info 圖示，否則保留同寬透明占位，金額垂直對齊 -->
-            <span class="row-info-slot">
-              <button
-                v-if="infoEntries(record).length"
-                class="row-info-btn"
-                :class="{ active: infoBubble?.id === record.id }"
-                aria-label="查看自訂欄位"
-                @click="openInfo(record, $event)"
-              >
-                <Info :size="16" :stroke-width="1.8" />
+            <!-- 右側三欄 [金額][筆記槽位][編輯]：筆記圖示左右留白等寬；無備註時保留同寬透明占位，金額垂直對齊 -->
+            <div class="row-trail">
+              <span class="row-amount">-{{ record.amount }}</span>
+              <span class="row-note-slot">
+                <button
+                  v-if="fieldDisplay(record).notes.length"
+                  class="row-note-btn"
+                  :class="{ active: infoBubble?.id === record.id }"
+                  aria-label="查看備註"
+                  @click="openInfo(record, $event)"
+                >
+                  <StickyNote :size="20" :stroke-width="2" />
+                </button>
+              </span>
+              <button class="row-edit-btn" @click="openEdit(record)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                </svg>
               </button>
-            </span>
-            <button class="row-edit-btn" @click="openEdit(record)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-              </svg>
-            </button>
+            </div>
           </div>
         </div>
       </template>
@@ -123,7 +126,7 @@
       @delete="deleteRecord"
     />
 
-    <!-- 自訂欄位 Info 氣泡（放在列表外層，避免被日期卡片的 overflow 裁切） -->
+    <!-- 筆記氣泡：備註類欄位＋被截斷的短屬性完整值（放在列表外層，避免被日期卡片的 overflow 裁切） -->
     <template v-if="infoBubble">
       <div class="info-bubble-backdrop" @click="infoBubble = null" />
       <div class="info-bubble" :style="infoBubble.style">
@@ -151,8 +154,9 @@
 </template>
 
 <script setup lang="ts">
-import { Info, SlidersHorizontal } from 'lucide-vue-next'
+import { SlidersHorizontal, StickyNote } from 'lucide-vue-next'
 import type { BudgetRecord } from '~/types'
+import { splitFieldDisplay } from '~/constants/customFields'
 import { updateGuestExpense, deleteGuestExpense } from '~/composables/useGuestExpenses'
 
 definePageMeta({ layout: 'default' })
@@ -261,14 +265,11 @@ import { catColor as catColorBuiltin } from '~/constants/categories'
 const { getCatColor, load: loadCategories } = useUserCategories()
 const catColor = (name: string) => getCatColor(name) ?? catColorBuiltin(name)
 
-// Custom fields（Info 圖示只看「列表顯示」開啟的欄位，決策 B）
+// Custom fields（只看「列表顯示」開啟的欄位，決策 B）：短屬性印在類別同行，備註類收在筆記圖示
 const { customFields, load: loadCustomFields } = useCustomFields()
 const fieldsModalVisible = ref(false)
 
-const infoEntries = (record: BudgetRecord) =>
-  customFields.value
-    .filter(f => f.is_visible && record.custom_data?.[f.id]?.trim())
-    .map(f => ({ name: f.name, value: record.custom_data![f.id] }))
+const fieldDisplay = (record: BudgetRecord) => splitFieldDisplay(record.custom_data, customFields.value)
 
 const infoBubble = ref<{ id: string; entries: { name: string; value: string }[]; style: Record<string, string> } | null>(null)
 
@@ -282,7 +283,7 @@ const openInfo = (record: BudgetRecord, e: MouseEvent) => {
   const below = rect.bottom + 160 < window.innerHeight
   infoBubble.value = {
     id: record.id,
-    entries: infoEntries(record),
+    entries: fieldDisplay(record).notes,
     style: {
       right: `${window.innerWidth - rect.right}px`,
       ...(below ? { top: `${rect.bottom + 4}px` } : { bottom: `${window.innerHeight - rect.top + 4}px` }),
@@ -663,6 +664,16 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
 .row-cat {
   font-size: var(--size-label);
   color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 右側三欄之間不用 gap：筆記槽位左側 margin＝編輯鈕內距 (44-20)/2，圖示左右留白等寬 */
+.row-trail {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 
 .row-amount {
@@ -674,16 +685,17 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   flex-shrink: 0;
 }
 
-.row-info-slot {
+.row-note-slot {
   width: var(--record-info-slot);
   height: var(--record-info-slot);
+  margin-left: var(--record-info-gap);
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.row-info-btn {
+.row-note-btn {
   width: 100%;
   height: 100%;
   border: none;
@@ -697,8 +709,8 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   transition: color 0.15s;
 }
 
-.row-info-btn.active,
-.row-info-btn:active {
+.row-note-btn.active,
+.row-note-btn:active {
   color: var(--accent);
   background: rgba(224, 122, 79, 0.1);
 }

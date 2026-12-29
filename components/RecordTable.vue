@@ -29,15 +29,18 @@
 <script setup lang="ts">
 import type { BudgetRecord } from '~/types'
 import { catColor as catColorBuiltin } from '~/constants/categories'
-import { liveCustomData } from '~/constants/customFields'
+import { FIELD_INLINE_MAX, liveCustomData } from '~/constants/customFields'
 const { getCatColor } = useUserCategories()
 const catColor = (name: string) => getCatColor(name) ?? catColorBuiltin(name)
-// 確認頁顯示 AI 萃取到的自訂欄位值（依欄位順序，含列表隱藏的欄位）
+// 確認頁顯示 AI 萃取到的自訂欄位值（依欄位順序，含列表隱藏的欄位；每個值超過 FIELD_INLINE_MAX 字截斷）
 const { customFields, load: loadCustomFields } = useCustomFields()
 onMounted(() => loadCustomFields())
 const fieldValues = (r: BudgetRecord) => {
   const data = liveCustomData(r.custom_data, customFields.value)
-  return customFields.value.filter(f => data[f.id]).map(f => data[f.id])
+  return customFields.value.filter(f => data[f.id]).map((f) => {
+    const chars = [...data[f.id]]
+    return chars.length > FIELD_INLINE_MAX ? `${chars.slice(0, FIELD_INLINE_MAX).join('')}…` : data[f.id]
+  })
 }
 
 const props = defineProps<{ records: BudgetRecord[] }>()

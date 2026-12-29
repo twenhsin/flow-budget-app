@@ -69,9 +69,10 @@
    - **推理總結（`.qr-insight`）**：位於總計區與內容區之間，背景透明、`padding: 0 24px 24px`；標籤「AI 觀察」與內文皆為 `var(--size-label)`（12px），標籤用 `var(--accent)`、內文用 `var(--text)`。僅在 `action === 'reasoning_analysis'` 且有 `summary_text` 時顯示。
    - **反問快捷選項（`.qr-clarify` / `.qr-chip`）**：追問句放在 header 的 `.qr-title`，選項列背景透明、`padding: 24px`、間距 `8px`；按鈕為 pill（`var(--radius-pill)`）、`var(--surface)` 底、`1px solid var(--border-accent)` 框、`var(--accent)` 字色、`var(--size-label)` 字級，hover／active 使用第四節第 2 點的淡色染 `rgba(224, 122, 79, 0.1)`。
 
-4. **紀錄列表右側固定槽位（`pages/records.vue`）**：
-   - 每列右側固定為 `[金額] [Info 槽位] [編輯]`。Info 槽位寬高 `var(--record-info-slot)`（`component.record-row.info-slot-width`＝32px）、`flex-shrink: 0`。
-   - 只有當該筆有「列表顯示」開啟的自訂欄位值時才渲染 Info 圖示（Lucide `Info` 16px、`var(--text-soft)`，按下／展開時 `var(--accent)`＋淡色染）；否則槽位保留為同寬透明占位，所有金額嚴格垂直對齊、列高不變。
+4. **紀錄列表右側固定槽位與欄位分流（`pages/records.vue`）**：
+   - 每列右側 `.row-trail` 固定為 `[金額] [筆記槽位] [編輯]`，三欄之間**不用 gap**：筆記槽位寬高 `var(--record-info-slot)`（`component.record-row.info-slot-width`＝32px）、左側 `margin-left: var(--record-info-gap)`（`component.record-row.info-slot-gap`＝12px＝編輯鈕內距 (44−20)/2），筆記圖示左右留白因此完全等寬（各 18px）。
+   - 筆記圖示為 Lucide `StickyNote` 20px、線寬 2（與編輯圖示一致）、`var(--text-soft)`，按下／展開時 `var(--accent)`＋淡色染。只有該筆有「備註類」欄位值或被截斷的短屬性時才渲染；否則槽位保留同寬透明占位，所有金額嚴格垂直對齊、列高不變。
+   - **欄位分流**（`splitFieldDisplay()`，只看「列表顯示」開啟的欄位）：單選與一般文字欄位印在類別同行，以 ` · ` 並排（例：`3C產品 · 信用卡 · momo`），每個值超過 10 字截斷加「…」；名稱含備註／筆記／註記／說明／心得的文字欄位不印在同行，收進筆記圖示。`.row-cat` 為 `nowrap`＋`ellipsis`，375px 寬度不換行。欄位名稱上限 6 字。
    - 點擊展開輕量氣泡：`position: fixed`，放在列表外層（日期卡片有 `overflow: hidden` 與動畫 transform，放在列內會被裁切）；`var(--surface-solid)` 底、`var(--radius-md)`、`var(--shadow-modal)`、`var(--size-label)`，欄位名 `var(--text-soft)`、值 `var(--text)`。下方空間不足時往上展開；捲動列表或點空白處關閉。
    - 頂部總金額右側的「欄位設定」按鈕：36px 圓形透明按鈕、Lucide `SlidersHorizontal` 18px、`var(--text-soft)`，開啟 `CustomFieldsModal.vue`。
 5. **自訂欄位元件**：
@@ -80,6 +81,7 @@
    - 單選選項一律為可換行 pill（`flex-wrap`、間距 8px、`var(--radius-pill)`、`1px solid var(--border-accent)`、`var(--size-label)`），選中為 `var(--accent)` 底白字；文字欄位用 16px 輸入框（`var(--size-input)`）。
    - 「新增欄位」確認頁沿用 `pages/record.vue` 的「當前紀錄」版型（同一張卡片樣式、底部 × 與橘色 ✓），卡片右側的編輯圖示與紀錄列一致（44px、`var(--accent)`）。
    - 刪除欄位的二次確認在彈窗內展開（不用 `window.confirm`），刪除鈕 `var(--destructive)`。
+   - 首頁模糊意圖提問（`pages/index.vue` `.intent-card`）：遮罩 `var(--overlay)`、卡片 `var(--surface-solid)`＋`var(--radius-lg)`、問句 `var(--size-body)`；左鈕「重新輸入消費」為 accent 外框 pill，右鈕「前往新增欄位」為 accent 實心 pill。
 
 ---
 
@@ -111,5 +113,6 @@
 ## 修訂紀錄（Revision Log）
 - **2026-12-25**：從舊版 `CLAUDE.md` 抽離視覺規範並建立初版 `Skills/dev/design-system.md`，確立 `tokens.json` 單一事實來源、查詢結果頁鎖定規格及外部設計防飄移收斂 SOP。
 - **2026-12-25**：`scan-hardcoded-values.js` 改為動態讀取 `tokens.json` 並內建第四節白名單，第五節補 `--verbose` 用法；新增字級 CSS 變數（`--size-*`）並於第二節明訂引用方式；第三節查詢結果頁字級規格由「全頁統一 12px」更正為「明細列表與說明文字統一 12px」，與實際畫面一致。
+- **2026-12-29**：Phase 2 驗收修正：紀錄列表 Info 圖示改為 `StickyNote`，右側三欄改以 `.row-trail`＋`--record-info-gap`（新增 token `component.record-row.info-slot-gap`）讓圖示左右留白等寬；新增欄位分流規格（短屬性同行、備註類收進筆記圖示）與首頁模糊意圖提問樣式。
 - **2026-12-29**：Phase 2 動態欄位 UI：`tokens.json` 新增 `semantic.color.overlay`、`component.record-row.info-slot-width`、`component.toggle`（`main.css` 對應 `--overlay`、`--record-info-slot`）；第三節新增第 4 點「紀錄列表右側固定槽位」與第 5 點「自訂欄位元件」規格。
 - **2026-12-28**：第三節查詢結果頁鎖定規格新增「推理總結 `.qr-insight`」與「反問快捷選項 `.qr-clarify`／`.qr-chip`」的樣式規範（步驟 D）。
