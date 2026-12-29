@@ -1,18 +1,44 @@
 <template>
   <div class="record-screen">
     <div class="record-header">
-      <div class="record-title">當前紀錄</div>
+      <div class="record-title">{{ isFieldMode ? '新增欄位' : '當前紀錄' }}</div>
     </div>
 
     <div class="record-body">
       <ListeningIndicator :visible="isListening" :transcript="interimTranscript" />
+      <!-- 建欄位提案：沿用當前紀錄的卡片版型，按 ✓ 才建立（不扣額度） -->
+      <template v-if="isFieldMode">
+        <div v-if="pendingFieldDraft" class="field-card">
+          <div class="field-card-head">
+            <span>欄位名稱</span>
+            <span>{{ pendingFieldDraft.field_type === 'select' ? '單選' : '文字' }}</span>
+          </div>
+          <div class="field-card-row">
+            <div class="field-card-info">
+              <span class="field-card-name">{{ pendingFieldDraft.name }}</span>
+              <span class="field-card-sub">{{ fieldDraftSummary }}</span>
+            </div>
+            <button class="field-card-edit" aria-label="編輯欄位" @click="fieldEditorVisible = true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
+            </button>
+          </div>
+          <div v-if="pendingFieldDraft.options.length" class="field-card-options">
+            <span v-for="opt in pendingFieldDraft.options" :key="opt" class="field-card-option">{{ opt }}</span>
+          </div>
+        </div>
+        <p class="field-card-note">建立後，記帳時 AI 會自動填入這個欄位，也能在紀錄頁的欄位設定調整。建立欄位不扣使用額度。</p>
+      </template>
       <RecordTable
+        v-else
         :records="pendingRecords"
         @edit="openEdit"
       />
     </div>
 
-    <div v-if="quotaRemaining !== null" class="quota-remaining-hint">還剩 {{ quotaRemaining }} 次使用額度</div>
+    <div v-if="quotaRemaining !== null && !isFieldMode" class="quota-remaining-hint">還剩 {{ quotaRemaining }} 次使用額度</div>
     <div class="action-bar">
       <div class="action-pill" :class="{ 'action-pill--full': mode === 'text' && !isConfirmMode }">
         <button class="action-side-btn" @click="handleCancel">
@@ -22,7 +48,7 @@
           </svg>
         </button>
 
-        <template v-if="!isConfirmMode">
+        <template v-if="!isConfirmMode && !isFieldMode">
           <button
             v-if="mode === 'voice'"
             class="action-center-btn"
@@ -61,8 +87,8 @@
 
         <button
           class="action-side-btn action-confirm"
-          :class="{ disabled: pendingRecords.length === 0 }"
-          @click="confirmRecord"
+          :class="{ disabled: isFieldMode ? !pendingFieldDraft : pendingRecords.length === 0 }"
+          @click="isFieldMode ? confirmField() : confirmRecord()"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <polyline points="20 6 9 17 4 12" />
@@ -79,6 +105,15 @@
       @delete="deleteFromEdit"
     />
 
+    <CustomFieldEditor
+      :visible="fieldEditorVisible"
+      title="編輯欄位"
+      :initial="pendingFieldDraft"
+      :existing="customFields"
+      @close="fieldEditorVisible = false"
+      @save="saveFieldDraft"
+    />
+
     <!-- 儲存中 overlay -->
     <div v-if="isSaving" class="saving-overlay">
       <div class="saving-spinner" />
@@ -91,7 +126,7 @@
 </template>
 
 <script setup lang="ts">
-import type { BudgetRecord, EntryMode } from '~/types'
+import type { BudgetRecord, CustomFieldDraft, EntryMode } from '~/types'
 
 definePageMeta({ layout: 'bare' })
 
@@ -111,6 +146,7 @@ const refreshRemaining = async () => {
 
 const mode = computed<EntryMode>(() => (route.query.mode as EntryMode) || 'text')
 const isConfirmMode = computed(() => route.query.mode === 'confirm')
+const isFieldMode = computed(() => route.query.mode === 'field')
 const textInput = ref<HTMLInputElement | null>(null)
 const editVisible = ref(false)
 const editingIndex = ref(-1)
@@ -139,7 +175,43 @@ const formattedDate = computed(() => {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
 })
 
+// ── 新增欄位確認（建欄位指令的提案） ──────────────────────────────────────────
+const { customFields, load: loadCustomFields, createField, pendingFieldDraft, fieldToast } = useCustomFields()
+const fieldEditorVisible = ref(false)
+
+const fieldDraftSummary = computed(() => {
+  const d = pendingFieldDraft.value
+  if (!d) return ''
+  return d.field_type === 'select' ? `單選欄位 · ${d.options.length} 個選項` : '文字欄位 · 記帳時自由輸入'
+})
+
+const saveFieldDraft = (draft: CustomFieldDraft) => {
+  pendingFieldDraft.value = draft
+  fieldEditorVisible.value = false
+}
+
+const confirmField = async () => {
+  if (!pendingFieldDraft.value) return
+  isSaving.value = true
+  const r = await createField(pendingFieldDraft.value)
+  isSaving.value = false
+  if (!r.ok) {
+    saveError.value = r.message
+    setTimeout(() => { saveError.value = '' }, 5000)
+    return
+  }
+  fieldToast.value = `已新增「${r.field?.name}」欄位`
+  pendingFieldDraft.value = null
+  navigateTo('/')
+}
+
 onMounted(async () => {
+  if (isFieldMode.value) {
+    // 重新整理後提案已遺失 → 回首頁
+    if (!pendingFieldDraft.value) return navigateTo('/')
+    await loadCustomFields()
+    return
+  }
   if (mode.value === 'voice') startVoice()
   await refreshRemaining()
 })
@@ -220,7 +292,11 @@ const deleteFromEdit = () => {
 }
 
 const handleCancel = () => {
-  if (isConfirmMode.value) {
+  if (isFieldMode.value) {
+    pendingFieldDraft.value = null
+    navigateTo('/')
+  }
+  else if (isConfirmMode.value) {
     clearRecords()
     navigateTo('/')
   }
@@ -249,6 +325,7 @@ const confirmRecord = async () => {
       ai_category: r.aiCategory ?? null,
       is_user_corrected: corrected,
       corrected_at: corrected ? now : null,
+      custom_data: r.custom_data ?? {},
     }
   })
 
@@ -492,7 +569,98 @@ const confirmRecord = async () => {
   font-size: var(--size-body);
   padding: 10px 20px;
   border-radius: var(--radius-lg);
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100% - 48px);
+  text-align: center;
+  line-height: 1.6;
   z-index: 20;
+}
+
+/* ── 新增欄位確認卡片（對齊 RecordTable 卡片版型） ── */
+.field-card {
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.field-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 16px;
+  font-size: var(--size-label);
+  color: var(--text-soft);
+  border-bottom: 1px solid var(--border);
+}
+
+.field-card-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px 10px 16px;
+}
+
+.field-card-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.field-card-name {
+  font-size: var(--size-body);
+  color: var(--text);
+}
+
+.field-card-sub {
+  font-size: var(--size-label);
+  color: var(--text-soft);
+}
+
+.field-card-edit {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.field-card-edit:active {
+  color: var(--text);
+}
+
+.field-card-edit svg {
+  width: 20px;
+  height: 20px;
+}
+
+.field-card-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 16px 14px;
+}
+
+.field-card-option {
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-accent);
+  font-size: var(--size-label);
+  color: var(--accent);
+}
+
+.field-card-note {
+  margin-top: 12px;
+  padding: 0 4px;
+  font-size: var(--size-label);
+  color: var(--text-soft);
+  line-height: 1.6;
 }
 </style>

@@ -2,6 +2,85 @@
 
 ## 2026-12-29
 
+### Phase 2：動態自訂欄位系統（三個 commit）
+- **Commit 1｜資料層與記帳解析**（`ab64e1d`）：
+  - `supabase/migrations/004_custom_fields.sql`：新增 `user_custom_fields` 和 `expenses.custom_data`，Kelly 已在 Supabase 執行
+  - `constants/customFields.ts`：前後端共用的型別與護欄 `checkFieldDraft()`，以及 `detectFieldCommand()`、`liveCustomData()`
+  - `server/utils/customFields.ts`：欄位撈取、`custom` 值驗證、品項去欄位文字、建欄位指令解析
+  - 新增 API `server/api/field-command.post.ts`
+  - `buildParsePrompt()` 加入欄位注入；`parse-entry` 對每一筆輸出 `custom_data`
+  - 新增 `composables/useCustomFields.ts`：登入者讀寫 DB，訪客讀寫 localStorage
+- **Commit 2｜查帳與推理**（`da41d4a`）：
+  - 路由新增 `field` 篩選，並驗證欄位與選項
+  - AI 把選項誤當成品項時，由程式改成欄位篩選
+  - 否定詞保險涵蓋單選選項
+  - 推理明細附上欄位值，並做防注入清理（`cleanCell()`）
+  - 查詢 Tab 新增建欄位分支
+  - 收緊建欄位指令偵測，避免查詢句被誤判
+- **Commit 3｜前端 UI 與收尾**：
+  - **建欄位流程**：
+    - `pages/index.vue` 的紀錄、查詢兩個 Tab，以及 `pages/query-result.vue` 的輸入列，都會在**額度檢查之前**偵測建欄位指令，改呼叫 `/api/field-command`
+    - 收到提案時，進入 `pages/record.vue?mode=field` 的「新增欄位」確認頁：
+      - 沿用「當前紀錄」卡片版型，標題為「新增欄位」
+      - 卡片顯示欄位名稱、類型摘要與選項 pill；右側編輯圖示可改名稱、類型與選項
+      - 底部是 ×（取消）與橘色 ✓；按 ✓ 才寫入，回首頁顯示「已新增「X」欄位」
+    - 收到攔截時，首頁以提示框顯示、查詢結果頁以輸入列下方文字顯示；兩個頁面的錯誤提示框改為可換行，長訊息不會超出畫面
+    - 不論提案、確認或攔截，一律不扣額度
+  - **紀錄頁 `pages/records.vue`**：
+    - 頂部總金額右側新增「欄位設定」按鈕
+    - 每列右側固定為 `[金額] [Info 槽位 32px] [編輯]`：有「列表顯示」欄位的值才顯示 Info 圖示，否則保留透明占位
+    - 點 Info 展開氣泡，顯示欄位名稱與值
+    - 新增與編輯紀錄都會寫入 `custom_data`
+  - **新增 `components/CustomFieldsModal.vue`**：
+    - 顯示目前數量（例如 1/3）
+    - 列表顯示開關（決策 B）
+    - 編輯名稱與選項
+    - 刪除欄位，含彈窗內的二次確認（決策 C）
+    - 「+ 新增欄位」，達上限時停用
+  - **新增 `components/CustomFieldEditor.vue`**：確認頁與欄位設定共用的編輯器
+    - 欄位名稱輸入框為 16px
+    - 類型以「文字／單選」切換
+    - 單選選項可增刪，最多 8 個；選項原文保留，例如 Apple Pay
+    - 儲存前跑 `checkFieldDraft()`
+  - **`components/EditSheet.vue`**：
+    - 動態渲染所有現存欄位，含列表隱藏的欄位：文字型為 16px 輸入框，單選型為可換行 pill，再點一次可取消選取
+    - 存檔時保留已刪除欄位的舊值
+    - 面板加上最大高度與捲動，欄位多時仍能完整顯示
+  - **`components/RecordTable.vue`**：確認頁每列的類別後面附上 AI 萃取到的欄位值，例如「餐飲 · 刷卡」，列高不變
+  - **`pages/record.vue`**：`confirmRecord()` 寫入 `custom_data`
+  - **額度**：`isBillableQueryAction()` 新增不扣額度的 `create_custom_field` 與 `field_rejected`
+  - **單選選項上限由 10 調整為 8**，依 Kelly 規格；DB 約束允許 10，維持不變
+  - **訪客**：查詢請求補帶 localStorage 的欄位定義
+  - **Token**：新增 `semantic.color.overlay`、`component.record-row.info-slot-width` 與 `component.toggle`；`main.css` 新增 `--overlay` 與 `--record-info-slot`
+  - **型別**：`FieldCommandResult` 移到 `constants/customFields.ts`，前後端共用
+- **測試**：
+  - 新增 `scripts/eval/field-command.eval.mjs`（真實 GPT，11 題），連續兩輪 11/11，涵蓋：
+    - 萃取：選項含空白的 Line Pay、Apple Pay，以及不自行補選項
+    - 收入類攔截：名稱或選項任一含收入詞都攔截
+    - 內建欄位、名稱重複、已達上限
+  - `custom-fields.test` 新增 2 項（選項上限 8、額度規則），共 17/17
+  - 以下測試無退步：
+    - `query-fields.test` 9/9
+    - `parse-entry.test` 14/14
+    - `query-reasoning.test` 26/26
+    - 等價比對 32 項，不一致 0
+  - Commit 1、2 的真實 GPT Eval（記帳 15/15、路由 28/28、推理 10/10）沒有重跑：本次 server 只把型別移位，邏輯沒有變動
+- **檢查**：
+  - 寫死值掃描：各檔違規數與修改前完全相同，新元件沒有新增違規
+  - `npm run build` 通過
+  - `nuxi typecheck` 維持既有 16 個錯誤
+- **已知問題（Kelly 決定延後）**：
+  - 訪客的紀錄實際上以 `user_id=null` 寫進 Supabase，但查帳與分析讀的是 localStorage 的 `guest_expenses`（空的），所以訪客查不到自己的紀錄
+  - 訪客編輯紀錄只會更新 localStorage，包含 `custom_data`
+  - `auth.vue` 登入時，會把所有 `user_id=null` 的紀錄歸給登入者
+  - 訪客的欄位定義不做登入合併
+- **未納入**：紀錄頁與確認頁底部輸入列不偵測建欄位指令；建欄位指令只在首頁與查詢結果頁生效
+- **待 Kelly 目視驗收**：
+  - 「新增欄位」確認頁
+  - 欄位設定彈窗
+  - Info 槽位對齊與氣泡位置
+  - 編輯面板的欄位 pill（手機尺寸）
+
 ### 記帳輸入升級：算式自動計算＋單句多筆
 - **新增 `server/utils/entryMath.ts`**：安全算式解析（`+ - * /`、括號、全形、千分位；不使用 `eval`）、確定性多筆切分 `segmentEntries()`、算式原文驗證 `isGroundedExpression()`、AI 結果轉最終紀錄 `resolveEntries()`
 - **`server/api/parse-entry.post.ts`**：回傳 `{ expenses: [{ item, amount, category, date }] }`，另保留第一筆 `name`／`amount`／`category`（舊版前端相容）；金額全由程式依 AI 抄出的原文算式計算，AI 心算或算錯的結果會被擋下並改用確定性切分；每一筆各自套用 Exact Match 修正記憶；改用 `temperature: 0`＋JSON mode

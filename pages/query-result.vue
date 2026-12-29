@@ -577,6 +577,8 @@
 
 <script setup lang="ts">
 import { getGuestExpenses } from '~/composables/useGuestExpenses'
+import { getGuestCustomFields } from '~/composables/useCustomFields'
+import { detectFieldCommand, type FieldCommandResult } from '~/constants/customFields'
 
 definePageMeta({ layout: 'bare' })
 
@@ -650,9 +652,10 @@ interface QueryResult {
   rangeType?: 'week' | 'month' | 'year'
   compareTrendData?: { label: string; value: number }[]
   // 新增欄位（Skills/product/query-action-library.md 第四節）
-  action?: 'structured_query' | 'reasoning_analysis' | 'needs_clarification' | 'out_of_scope'
+  action?: 'structured_query' | 'reasoning_analysis' | 'needs_clarification' | 'out_of_scope' | 'create_custom_field' | 'field_rejected'
   summary_text?: string | null
   clarification?: { question: string; options: { label: string; refined_query: string }[] } | null
+  field_command?: FieldCommandResult
 }
 
 const result = useState<QueryResult>('queryResult', () => ({
@@ -706,6 +709,7 @@ const user = useSupabaseUser()
 const { categories, getCatColor, load: loadCategories } = useUserCategories()
 const catColor = (name: string) => getCatColor(name) ?? catColorBuiltin(name)
 const { checkQuota, incrementQuota } = useQuota()
+const { proposeField, applyFieldCommand } = useCustomFields()
 const quotaModalReason = ref<'quota' | 'expired' | null>(null)
 const quotaRemaining = ref<number | null>(null)
 
@@ -720,6 +724,20 @@ const handleSubmit = () => runQuery(inputValue.value.trim())
 const runQuery = async (q: string) => {
   if (!q || isLoading.value) return
   stopVoice()
+
+  // 建欄位指令（決策 D）：在額度檢查之前攔截，提案進「新增欄位」確認頁，攔截訊息顯示在輸入列下方；不扣額度
+  if (detectFieldCommand(q)) {
+    inputValue.value = ''
+    isLoading.value = true
+    errorMsg.value = ''
+    const message = await proposeField(q)
+    isLoading.value = false
+    if (message) {
+      errorMsg.value = message
+      setTimeout(() => { errorMsg.value = '' }, 6000)
+    }
+    return
+  }
 
   const quota = await checkQuota()
   if (!quota.allowed) {
@@ -736,11 +754,23 @@ const runQuery = async (q: string) => {
       question: q,
       userCategories: categories.value.map(c => c.name),
     }
-    if (!user.value) body.guestExpenses = getGuestExpenses()
+    if (!user.value) {
+      body.guestExpenses = getGuestExpenses()
+      body.customFields = getGuestCustomFields()
+    }
     const data = await $fetch<QueryResult>('/api/query-expenses', {
       method: 'POST',
       body,
     })
+    // 後端也偵測到建欄位指令（保險）：不覆蓋目前結果、不扣額度
+    if (data.action === 'create_custom_field' || data.action === 'field_rejected') {
+      const message = applyFieldCommand(data.field_command)
+      if (message) {
+        errorMsg.value = message
+        setTimeout(() => { errorMsg.value = '' }, 6000)
+      }
+      return
+    }
     result.value = data
     if (isBillableQueryAction(data.action)) await incrementQuota()
     await refreshRemaining()

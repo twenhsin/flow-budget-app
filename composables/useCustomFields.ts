@@ -11,6 +11,7 @@ import {
   MAX_CUSTOM_FIELDS,
   type CustomField,
   type CustomFieldDraft,
+  type FieldCommandResult,
 } from '~/constants/customFields'
 
 const GUEST_KEY = 'guest_custom_fields'
@@ -30,6 +31,8 @@ function saveGuestCustomFields(fields: CustomField[]) {
 }
 
 export type FieldMutationResult = { ok: true; field?: CustomField } | { ok: false; message: string }
+
+const FIELD_COMMAND_FAILED = '新增欄位失敗，請稍後再試。'
 
 export function useCustomFields() {
   const customFields = useState<CustomField[]>('customFields', () => [])
@@ -117,5 +120,36 @@ export function useCustomFields() {
     return { ok: true }
   }
 
-  return { customFields, load, createField, updateField, deleteField }
+  // ── 建欄位指令（首頁兩個 Tab、查詢結果頁共用；不扣額度） ─────────────────────
+  /** 待確認的欄位提案，由 record.vue?mode=field 的「新增欄位」確認頁讀取 */
+  const pendingFieldDraft = useState<CustomFieldDraft | null>('pendingFieldDraft', () => null)
+  /** 建立成功後回首頁顯示的提示 */
+  const fieldToast = useState<string>('fieldToast', () => '')
+
+  /** 提案 → 進入確認頁並回傳 null；攔截 → 回傳要顯示的訊息 */
+  const applyFieldCommand = (cmd: FieldCommandResult | null | undefined): string | null => {
+    if (cmd?.status === 'proposal') {
+      pendingFieldDraft.value = cmd.field
+      navigateTo('/record?mode=field')
+      return null
+    }
+    return cmd?.message ?? FIELD_COMMAND_FAILED
+  }
+
+  /** 呼叫 /api/field-command（只回提案或攔截訊息，不寫入資料庫） */
+  const proposeField = async (text: string): Promise<string | null> => {
+    try {
+      const cmd = await $fetch<FieldCommandResult>('/api/field-command', {
+        method: 'POST',
+        body: { text, customFields: user.value ? [] : getGuestCustomFields() },
+      })
+      return applyFieldCommand(cmd)
+    }
+    catch (e) {
+      console.error('[useCustomFields] 欄位指令失敗:', e)
+      return FIELD_COMMAND_FAILED
+    }
+  }
+
+  return { customFields, load, createField, updateField, deleteField, pendingFieldDraft, fieldToast, applyFieldCommand, proposeField }
 }

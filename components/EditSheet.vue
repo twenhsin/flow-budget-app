@@ -5,7 +5,7 @@
       class="edit-overlay"
       @click.self="$emit('close')"
     >
-      <div class="edit-sheet" :style="bottomOffset ? { marginBottom: bottomOffset + 'px' } : {}">
+      <div class="edit-sheet" :style="bottomOffset ? { marginBottom: bottomOffset + 'px', maxHeight: `calc(100dvh - ${bottomOffset + 24}px)` } : {}">
         <div class="edit-sheet-header">
           <h3>編輯項目</h3>
           <button class="delete-btn" @click="$emit('delete')">
@@ -68,6 +68,24 @@
         <div class="edit-field">
           <label>金額</label>
           <input v-model.number="form.amount" type="number" placeholder="0">
+        </div>
+
+        <!-- 自訂欄位：含列表隱藏的欄位（決策 B：隱藏只影響紀錄列表的 Info 圖示） -->
+        <div v-for="f in customFields" :key="f.id" class="edit-field">
+          <label>{{ f.name }}</label>
+          <div v-if="f.field_type === 'select'" class="field-pills">
+            <button
+              v-for="opt in f.options"
+              :key="opt"
+              type="button"
+              class="field-pill"
+              :class="{ active: customValues[f.id] === opt }"
+              @click="toggleOption(f.id, opt)"
+            >
+              {{ opt }}
+            </button>
+          </div>
+          <input v-else v-model="customValues[f.id]" type="text" :maxlength="FIELD_VALUE_MAX" :placeholder="`輸入${f.name}`">
         </div>
 
         <div class="edit-actions">
@@ -229,6 +247,7 @@ import * as LucideIcons from 'lucide-vue-next'
 import { CATEGORIES, LUCIDE_PATHS } from '~/constants/categories'
 import type { UserCategory } from '~/constants/categories'
 import type { BudgetRecord } from '~/types'
+import { FIELD_VALUE_MAX } from '~/constants/customFields'
 
 const props = defineProps<{
   visible: boolean
@@ -245,9 +264,10 @@ const emit = defineEmits<{
 const supabase = useSupabaseClient()
 const user = useSupabaseUser()
 const { categories, load, saveCat, updateCat, deleteCat } = useUserCategories()
+const { customFields, load: loadCustomFields } = useCustomFields()
 
 onMounted(async () => {
-  await load()
+  await Promise.all([load(), loadCustomFields()])
 })
 
 const form = reactive<BudgetRecord>({
@@ -528,13 +548,38 @@ const lucideIcon = (name: string): any => {
 
 // ── Record watch ───────────────────────────────────────────────────────────────
 
+// ── Custom fields ──────────────────────────────────────────────────────────────
+
+/** 表單中的自訂欄位值（key 為欄位 id） */
+const customValues = reactive<Record<string, string>>({})
+
+// 單選再點一次已選的選項 → 清除
+const toggleOption = (id: string, opt: string) => {
+  customValues[id] = customValues[id] === opt ? '' : opt
+}
+
 watch(
   () => props.record,
-  (r) => { if (r) Object.assign(form, r) },
+  (r) => {
+    if (!r) return
+    Object.assign(form, r)
+    for (const k of Object.keys(customValues)) delete customValues[k]
+    Object.assign(customValues, r.custom_data ?? {})
+  },
   { immediate: true },
 )
 
-const save = () => emit('save', { ...form })
+const save = () => {
+  // 已刪除欄位的舊值原樣保留（決策 C），現存欄位以表單為準、空值移除
+  const liveIds = new Set(customFields.value.map(f => f.id))
+  const custom_data: Record<string, string> = {}
+  for (const [k, v] of Object.entries(props.record?.custom_data ?? {})) if (!liveIds.has(k)) custom_data[k] = v
+  for (const f of customFields.value) {
+    const v = (customValues[f.id] ?? '').trim().slice(0, FIELD_VALUE_MAX)
+    if (v) custom_data[f.id] = v
+  }
+  emit('save', { ...form, custom_data })
+}
 </script>
 
 <style scoped>
@@ -551,6 +596,8 @@ const save = () => emit('save', { ...form })
 
 .edit-sheet {
   position: relative;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   background: var(--surface-solid);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   padding: 24px 24px calc(32px + env(safe-area-inset-bottom));
@@ -624,6 +671,30 @@ h3 {
 .edit-field input:focus,
 .edit-field select:focus {
   border-color: var(--accent);
+}
+
+.field-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.field-pill {
+  padding: 6px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-accent);
+  background: white;
+  font-family: 'Noto Sans TC', sans-serif;
+  font-size: var(--size-label);
+  color: var(--accent);
+  cursor: pointer;
+  transition: all 0.18s;
+}
+
+.field-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
 }
 
 .category-wrap {

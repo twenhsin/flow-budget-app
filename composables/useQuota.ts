@@ -35,10 +35,12 @@ function isExpired(firstUsedAt: string | null): boolean {
 
 /**
  * 查詢是否扣額度：只有真正執行資料查詢或推理分析才扣
- * 反問（needs_clarification）與超出範圍（out_of_scope）不扣（Skills/product/query-action-library.md 第四節）
+ * 反問（needs_clarification）、超出範圍（out_of_scope）、建欄位提案與護欄攔截（create_custom_field／field_rejected）不扣
+ * （Skills/product/query-action-library.md 第四節）
  */
+const FREE_QUERY_ACTIONS = ['needs_clarification', 'out_of_scope', 'create_custom_field', 'field_rejected']
 export function isBillableQueryAction(action?: string | null): boolean {
-  return action !== 'needs_clarification' && action !== 'out_of_scope'
+  return !FREE_QUERY_ACTIONS.includes(action ?? '')
 }
 
 // ── Main composable ───────────────────────────────────────────────────────────

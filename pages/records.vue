@@ -19,11 +19,14 @@
       <div class="month-summary">
         <span class="summary-label">支出</span>
         <span class="summary-total">-{{ monthTotal }}</span>
+        <button class="field-settings-btn" aria-label="欄位設定" title="欄位設定" @click="fieldsModalVisible = true">
+          <SlidersHorizontal :size="18" :stroke-width="1.8" />
+        </button>
       </div>
     </div>
 
     <!-- Records Body (scrollable middle) -->
-    <div class="records-body">
+    <div class="records-body" @scroll="infoBubble = null">
       <ListeningIndicator :visible="isListening" :transcript="interimTranscript" />
 
       <div v-if="isLoading" class="records-empty">載入中...</div>
@@ -47,6 +50,18 @@
               <span class="row-cat">{{ record.category }}</span>
             </div>
             <span class="row-amount">-{{ record.amount }}</span>
+            <!-- 固定寬度槽位：有列表顯示欄位的值才渲染 Info 圖示，否則保留同寬透明占位，金額垂直對齊 -->
+            <span class="row-info-slot">
+              <button
+                v-if="infoEntries(record).length"
+                class="row-info-btn"
+                :class="{ active: infoBubble?.id === record.id }"
+                aria-label="查看自訂欄位"
+                @click="openInfo(record, $event)"
+              >
+                <Info :size="16" :stroke-width="1.8" />
+              </button>
+            </span>
             <button class="row-edit-btn" @click="openEdit(record)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
@@ -108,6 +123,19 @@
       @delete="deleteRecord"
     />
 
+    <!-- 自訂欄位 Info 氣泡（放在列表外層，避免被日期卡片的 overflow 裁切） -->
+    <template v-if="infoBubble">
+      <div class="info-bubble-backdrop" @click="infoBubble = null" />
+      <div class="info-bubble" :style="infoBubble.style">
+        <div v-for="e in infoBubble.entries" :key="e.name" class="info-bubble-row">
+          <span class="info-bubble-name">{{ e.name }}</span>
+          <span class="info-bubble-value">{{ e.value }}</span>
+        </div>
+      </div>
+    </template>
+
+    <CustomFieldsModal :visible="fieldsModalVisible" @close="fieldsModalVisible = false" />
+
     <!-- Saving Overlay -->
     <div v-if="isSaving" class="saving-overlay">
       <div class="saving-spinner" />
@@ -123,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import { Info, SlidersHorizontal } from 'lucide-vue-next'
 import type { BudgetRecord } from '~/types'
 import { updateGuestExpense, deleteGuestExpense } from '~/composables/useGuestExpenses'
 
@@ -232,8 +261,39 @@ import { catColor as catColorBuiltin } from '~/constants/categories'
 const { getCatColor, load: loadCategories } = useUserCategories()
 const catColor = (name: string) => getCatColor(name) ?? catColorBuiltin(name)
 
+// Custom fields（Info 圖示只看「列表顯示」開啟的欄位，決策 B）
+const { customFields, load: loadCustomFields } = useCustomFields()
+const fieldsModalVisible = ref(false)
+
+const infoEntries = (record: BudgetRecord) =>
+  customFields.value
+    .filter(f => f.is_visible && record.custom_data?.[f.id]?.trim())
+    .map(f => ({ name: f.name, value: record.custom_data![f.id] }))
+
+const infoBubble = ref<{ id: string; entries: { name: string; value: string }[]; style: Record<string, string> } | null>(null)
+
+const openInfo = (record: BudgetRecord, e: MouseEvent) => {
+  if (!record.id || infoBubble.value?.id === record.id) {
+    infoBubble.value = null
+    return
+  }
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  // 下方空間不足（接近輸入列）時往上展開
+  const below = rect.bottom + 160 < window.innerHeight
+  infoBubble.value = {
+    id: record.id,
+    entries: infoEntries(record),
+    style: {
+      right: `${window.innerWidth - rect.right}px`,
+      ...(below ? { top: `${rect.bottom + 4}px` } : { bottom: `${window.innerHeight - rect.top + 4}px` }),
+    },
+  }
+}
+
+watch([year, month], () => { infoBubble.value = null })
+
 onMounted(async () => {
-  await loadCategories()
+  await Promise.all([loadCategories(), loadCustomFields()])
   await refreshRemaining()
 })
 
@@ -261,6 +321,7 @@ const saveEdit = async (record: BudgetRecord) => {
       name: record.name,
       amount: record.amount,
       category: record.category,
+      custom_data: record.custom_data ?? {},
       ...(categoryChanged && { is_user_corrected: true, corrected_at: new Date().toISOString() }),
     }).eq('id', record.id)
   }
@@ -299,6 +360,7 @@ const saveNewRecord = async (input: BudgetRecord | BudgetRecord[]): Promise<stri
     input_method: 'text',
     user_id: user.value?.id ?? null,
     ai_category: record.aiCategory ?? null,
+    custom_data: record.custom_data ?? {},
   }))).select('id')
   isSaving.value = false
   await fetchRecords()
@@ -477,6 +539,27 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   letter-spacing: -0.02em;
 }
 
+.field-settings-btn {
+  margin-left: auto;
+  align-self: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.field-settings-btn:active {
+  color: var(--accent);
+  background: rgba(224, 122, 79, 0.1);
+}
+
 /* Records Body (scrollable) */
 .records-body {
   flex: 1;
@@ -591,7 +674,74 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   flex-shrink: 0;
 }
 
+.row-info-slot {
+  width: var(--record-info-slot);
+  height: var(--record-info-slot);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.row-info-btn {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.row-info-btn.active,
+.row-info-btn:active {
+  color: var(--accent);
+  background: rgba(224, 122, 79, 0.1);
+}
+
+.info-bubble-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.info-bubble {
+  position: fixed;
+  z-index: 61;
+  min-width: 140px;
+  max-width: 240px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.info-bubble-row {
+  display: flex;
+  gap: 8px;
+  font-size: var(--size-label);
+  line-height: 1.6;
+}
+
+.info-bubble-name {
+  flex-shrink: 0;
+  color: var(--text-soft);
+}
+
+.info-bubble-value {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 .row-edit-btn {
+  flex-shrink: 0;
   background: none;
   border: none;
   color: var(--accent);

@@ -63,6 +63,8 @@
 <script setup lang="ts">
 import type { HomeTab } from '~/types'
 import { getGuestExpenses } from '~/composables/useGuestExpenses'
+import { getGuestCustomFields } from '~/composables/useCustomFields'
+import { detectFieldCommand, type FieldCommandResult } from '~/constants/customFields'
 
 definePageMeta({ layout: 'default' })
 
@@ -70,6 +72,7 @@ const user = useSupabaseUser()
 const { clearRecords, addRecord, parseTextEntry, parseTextEntryAI } = useRecords()
 const { categories } = useUserCategories()
 const { checkQuota, incrementQuota } = useQuota()
+const { proposeField, applyFieldCommand, fieldToast } = useCustomFields()
 const quotaModalReason = ref<'quota' | 'expired' | null>(null)
 const quotaRemaining = ref<number | null>(null)
 
@@ -84,6 +87,10 @@ onMounted(async () => {
   if (savedCount.value > 0) {
     showToast(`已成功記錄 ${savedCount.value} 筆消費`)
     savedCount.value = 0
+  }
+  if (fieldToast.value) {
+    showToast(fieldToast.value)
+    fieldToast.value = ''
   }
 })
 
@@ -135,13 +142,30 @@ interface QueryResult {
   action?: string
   summary_text?: string | null
   clarification?: { question: string; options: { label: string; refined_query: string }[] } | null
+  field_command?: FieldCommandResult
 }
 const queryResult = useState<QueryResult | null>('queryResult', () => null)
+
+const showQueryError = (msg: string, ms = 4000) => {
+  queryError.value = msg
+  setTimeout(() => { queryError.value = '' }, ms)
+}
 
 const handleSubmit = async () => {
   const val = inputValue.value.trim()
   if (!val || isQuerying.value) return
   stopVoice()
+
+  // 建欄位指令（決策 D：紀錄、查詢兩個 Tab 都認得）：在額度檢查之前攔截，提案與護欄攔截都不扣額度
+  if (detectFieldCommand(val)) {
+    inputValue.value = ''
+    isQuerying.value = true
+    queryError.value = ''
+    const message = await proposeField(val)
+    isQuerying.value = false
+    if (message) showQueryError(message, 6000)
+    return
+  }
 
   const quota = await checkQuota()
   if (!quota.allowed) {
@@ -179,11 +203,20 @@ const handleSubmit = async () => {
       question: val,
       userCategories: categories.value.map(c => c.name),
     }
-    if (!user.value) body.guestExpenses = getGuestExpenses()
+    if (!user.value) {
+      body.guestExpenses = getGuestExpenses()
+      body.customFields = getGuestCustomFields()
+    }
     const data = await $fetch<QueryResult>('/api/query-expenses', {
       method: 'POST',
       body,
     })
+    // 後端也偵測到建欄位指令（保險）：同樣進確認頁或顯示攔截訊息，不扣額度
+    if (data.action === 'create_custom_field' || data.action === 'field_rejected') {
+      const message = applyFieldCommand(data.field_command)
+      if (message) showQueryError(message, 6000)
+      return
+    }
     queryResult.value = data
     if (isBillableQueryAction(data.action)) await incrementQuota()
     navigateTo('/query-result')
@@ -427,7 +460,10 @@ const goCamera = () => {
   font-size: var(--size-body);
   padding: 10px 20px;
   border-radius: var(--radius-lg);
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100% - 48px);
+  text-align: center;
+  line-height: 1.6;
   z-index: 20;
 }
 </style>

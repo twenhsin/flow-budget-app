@@ -12,7 +12,7 @@
         </div>
         <div class="row-info">
           <span class="row-name">{{ record.name }}</span>
-          <span class="row-cat">{{ record.category }}</span>
+          <span class="row-cat">{{ [record.category, ...fieldValues(record)].join(' · ') }}</span>
         </div>
         <span class="row-amount">-{{ record.amount }}</span>
         <button class="row-edit-btn" @click="$emit('edit', i)">
@@ -29,8 +29,16 @@
 <script setup lang="ts">
 import type { BudgetRecord } from '~/types'
 import { catColor as catColorBuiltin } from '~/constants/categories'
+import { liveCustomData } from '~/constants/customFields'
 const { getCatColor } = useUserCategories()
 const catColor = (name: string) => getCatColor(name) ?? catColorBuiltin(name)
+// 確認頁顯示 AI 萃取到的自訂欄位值（依欄位順序，含列表隱藏的欄位）
+const { customFields, load: loadCustomFields } = useCustomFields()
+onMounted(() => loadCustomFields())
+const fieldValues = (r: BudgetRecord) => {
+  const data = liveCustomData(r.custom_data, customFields.value)
+  return customFields.value.filter(f => data[f.id]).map(f => data[f.id])
+}
 
 const props = defineProps<{ records: BudgetRecord[] }>()
 defineEmits<{ edit: [index: number] }>()
@@ -112,6 +120,9 @@ const totalAmount = computed(() => props.records.reduce((s, r) => s + r.amount, 
 .row-cat {
   font-size: var(--size-label);
   color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .row-amount {

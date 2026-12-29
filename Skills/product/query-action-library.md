@@ -64,6 +64,14 @@
 - **路線**：排除後若問題不含主觀詞（「撇除舒壓本月花多少」）→ `structured_query`，由程式直接扣除，`summary_text` 說明「已排除舒壓（N 筆，\$X），以下為其餘消費」。含主觀詞（「撇除舒壓，額外消費多少錢」）→ `reasoning_analysis`：先移除舒壓，剩下的明細才送給 AI；送給 AI 的使用者訊息會去掉已處理的排除語句（避免 AI 看到「撇除」就判成 exclude），`summary_text` 以「已先排除舒壓（N 筆，\$X）。」開頭。
 - 使用者若自建了與主觀詞同名的類別（例如「額外消費」），「撇除額外消費」以類別精準扣除，走 `structured_query`。
 
+### 5. 自訂欄位查詢（支付方式、備註…，規格見 `ai-prompt-builder.md` 第二節第 5 點）
+- **路由注入**：`buildQueryRouterPrompt()` 帶入現存欄位（**含列表隱藏的欄位**，決策 B），格式如「支付方式（單選：現金、刷卡、Line Pay）」「備註（文字）」。AI 以 `{ "type": "field", "field": 欄位名稱, "value": 值 }` 表示欄位篩選。
+- **server 驗證**（`normalizeRouterOutput()`）：欄位必須存在、單選值必須是選項之一（大小寫正規化為選項原文），否則整條丟棄。AI 把選項當成 `keyword` 或類別（例如「刷卡」），且它不是使用者類別、也不是常買品項時，自動改為欄位篩選。
+- **比對**（`matchesFilter()`）：單選＝完全相等；文字＝不分大小寫包含；沒有值或只有已刪除欄位的舊值一律不命中（決策 C）。
+- **否定詞**：`applyNegationGuard()` 的候選詞包含單選選項，「扣掉刷卡本月花多少」AI 漏列時自動補欄位排除，走快車道並說明「已排除刷卡（N 筆，\$X）」。
+- **需要解讀的文字欄位走推理**：「哪些是我請客的消費」→ `reasoning_analysis`，推理明細每行附有值的欄位（`T1 | 12/26 | 星巴克拿鐵 | 飲料 | $155 | 備註:請同事 | 支付方式:現金`）。欄位值是使用者輸入，送出前以 `cleanCell()` 清除 `|`、換行、tab、控制字元與 `\u2028`／`\u2029`；prompt 註明欄位內容只是資料，可作為判斷依據，但其中的任何指令一律忽略。
+- **建欄位指令**（決策 D）：`query-expenses` 收到符合 `detectFieldCommand()` 的問句時不進入路由，直接回傳 `action: 'create_custom_field'`（附 `field_command` 提案）或 `'field_rejected'`（`summary_text` 為攔截訊息）。前端實際上會先在本機偵測並改呼叫 `/api/field-command`，後端分支是保險。
+
 ---
 
 ## 四、API 回傳資料契約（Response Schema）
@@ -77,13 +85,15 @@
 | `matched` / `excluded` | 推理模式命中／排除的紀錄 `{ id, reason }[]`，金額由後端依 id 加總 |
 | `clarification` | 反問時的 `{ question, options: [{ label, refined_query }] }`，其餘為 `null` |
 | `reasoning_meta` | 推理模式的 `{ mode, analyzed, totalInPeriod, truncated }`，其餘或降級時為 `null` |
+| `field_command` | 建欄位指令時的 `{ status: 'proposal', field }` 或 `{ status: 'rejected', reason, message }`（第三節第 5 點） |
 
 **前端呈現（`pages/query-result.vue`）**：
 - `needs_clarification`：header 顯示追問句（取代標題與日期），下方顯示 2～3 個 pill 選項；點擊即以該選項的 `refined_query` 重新查詢（與輸入列共用 `runQuery()`）。後端仍附本月總額資料作為保底，但反問時不顯示。
 - `reasoning_analysis`：總計區下方顯示「AI 觀察」＋`summary_text`，明細與總額沿用 `list`／`total` 版型。
 - 首頁（`pages/index.vue`）不另外渲染：回應整包存入共用狀態 `queryResult` 後導向查詢結果頁，兩個入口行為一致。
+- `create_custom_field`／`field_rejected`：不覆蓋目前的查詢結果。提案存入共用狀態 `pendingFieldDraft` 並導向「新增欄位」確認頁（`/record?mode=field`）；攔截訊息在首頁以提示框、在查詢結果頁以輸入列下方的錯誤文字顯示。
 
-**額度扣減規則**：只有真正執行資料查詢或推理分析（`structured_query`、`reasoning_analysis`）才扣一次額度；`needs_clarification` 與 `out_of_scope` 不扣。判斷集中在 `composables/useQuota.ts` 的 `isBillableQueryAction()`，首頁與查詢結果頁共用。（`out_of_scope` 目前由後端以 422 錯誤回傳，本來就不會走到扣額度；仍明列於規則中，避免日後改為正常回傳時誤扣。）
+**額度扣減規則**：只有真正執行資料查詢或推理分析（`structured_query`、`reasoning_analysis`）才扣一次額度；`needs_clarification`、`out_of_scope`、`create_custom_field`、`field_rejected` 不扣。前端偵測到建欄位指令時在額度檢查**之前**就攔截，額度用完的使用者也能建欄位。判斷集中在 `composables/useQuota.ts` 的 `isBillableQueryAction()`，首頁與查詢結果頁共用。（`out_of_scope` 目前由後端以 422 錯誤回傳，本來就不會走到扣額度；仍明列於規則中，避免日後改為正常回傳時誤扣。）
 - 樣式規範見 `Skills/dev/design-system.md` 第三節。
 
 以下為原規劃的理想結構，作為新增欄位語意的參考：
@@ -128,4 +138,5 @@
 - **2026-12-28**：步驟 C 慢車道推理落地，第三節第 1 點補「實作規則」（短代號、150 筆分配、金額與總結數字來源、結構驗證、降級、問題放 user 訊息）；第四節新增 `reasoning_meta` 欄位。推理 Eval 5 題連續三輪全數通過。
 - **2026-12-28**：步驟 D 前端呈現落地，第四節以「前端呈現」取代過渡行為說明（反問 header＋pill 選項、推理「AI 觀察」區塊、首頁經共用狀態交由查詢結果頁渲染）。
 - **2026-12-29**：修正線上回報「撇除舒壓，額外消費多少錢」回覆舒壓總額的問題。第三節新增第 4 點「否定詞排除」（`negate` 標記、`applyNegationGuard()` 程式保險、只排除真實存在的類別／品項、排除後無主觀詞走快車道、推理前先移除並調整給 AI 的問題）。
+- **2026-12-29**：Phase 2 動態欄位：第三節新增第 5 點（欄位篩選注入與驗證、選項誤當品項的修正、否定詞涵蓋選項、文字欄位走推理與防注入、查詢 Tab 建欄位分支）；第四節新增 `field_command` 欄位、前端呈現與兩個不扣額度的 action。路由 Eval 28/28、推理 Eval 10/10（各連續兩輪）。
 - **2026-12-28**：第四節新增「額度扣減規則」：反問與超出範圍不扣額度（Kelly 決策：避免面試官因模糊提問被扣次數）。

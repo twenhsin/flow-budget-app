@@ -23,7 +23,7 @@ export type CustomFieldDraft = Pick<CustomField, 'name' | 'field_type' | 'option
 export const MAX_CUSTOM_FIELDS = 3
 export const FIELD_NAME_MAX = 10
 export const FIELD_OPTION_MAX = 10
-export const FIELD_OPTIONS_LIMIT = 10
+export const FIELD_OPTIONS_LIMIT = 8
 export const FIELD_VALUE_MAX = 50
 
 // 會改變交易性質（收入、資產）的詞：一律攔截
@@ -34,6 +34,11 @@ const BUILTIN_NAMES = ['金額', '價格', '價錢', '花費', '費用', '品項
 export const FIELD_REJECT_INCOME = 'Filo 專注於消費支出追蹤，暫不支援收入或資產類欄位；建議可新增「支付方式」、「消費地點」或「備註」等消費屬性欄位。'
 
 export type FieldRejectReason = 'income' | 'builtin' | 'limit' | 'duplicate' | 'invalid'
+
+/** 建欄位指令的解析結果（/api/field-command 與查詢 Tab 的 field_command 共用） */
+export type FieldCommandResult =
+  | { status: 'proposal'; field: CustomFieldDraft }
+  | { status: 'rejected'; reason: FieldRejectReason; message: string }
 
 export type FieldCheckResult =
   | { ok: true; field: CustomFieldDraft }
@@ -49,7 +54,7 @@ export function cleanFieldName(raw: string): string {
     .trim()
 }
 
-/** 選項清理：去空白與重複，每個最多 10 字，最多 10 個 */
+/** 選項清理：去空白與重複，每個最多 10 字，最多 8 個 */
 export function cleanFieldOptions(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   const out: string[] = []

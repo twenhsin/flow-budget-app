@@ -7,7 +7,7 @@ import {
   MAX_CUSTOM_FIELDS,
   type CustomField,
   type CustomFieldDraft,
-  type FieldRejectReason,
+  type FieldCommandResult,
 } from '../../constants/customFields'
 import { normalizeEntry } from './entryMath'
 import { SYSTEM_GUARD, type UserContext } from './promptBuilder'
@@ -103,9 +103,7 @@ export function stripFieldText(name: string, customData: Record<string, string>,
 
 // ─── 建立欄位指令 ─────────────────────────────────────────────────────────────
 
-export type FieldCommandResult =
-  | { status: 'proposal'; field: CustomFieldDraft }
-  | { status: 'rejected'; reason: FieldRejectReason; message: string }
+export type { FieldCommandResult }
 
 const VERB = '(?:幫我|請|我想|我要|想)?(?:新增|增加|加入|加上|加|建立|建|開|設定|設|想要|要)'
 

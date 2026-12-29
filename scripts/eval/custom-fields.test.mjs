@@ -16,6 +16,7 @@ const { detectFieldCommand, checkFieldDraft, liveCustomData, FIELD_REJECT_INCOME
 const { extractCustomData, extractFieldDraft, parseFieldCommand, stripFieldText } = await imp('server/utils/customFields.ts')
 const parseHandler = (await imp('server/api/parse-entry.post.ts')).default
 const commandHandler = (await imp('server/api/field-command.post.ts')).default
+const { isBillableQueryAction } = await imp('composables/useQuota.ts')
 
 const USER = 'u1'
 const F_NOTE = { id: 'f-note', user_id: USER, name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 0 }
@@ -69,6 +70,16 @@ test('欄位提案清理：去掉「欄位」字尾、單選無選項改為文�
   assert.deepEqual(checkFieldDraft({ name: '「備註」欄位', field_type: 'text', options: [] }, []).field, { name: '備註', field_type: 'text', options: [] })
   assert.deepEqual(checkFieldDraft({ name: '支付方式', field_type: 'select', options: [] }, []).field, { name: '支付方式', field_type: 'text', options: [] })
   assert.deepEqual(checkFieldDraft({ name: '支付方式', field_type: 'select', options: ['現金', ' 現金', '刷卡'] }, []).field.options, ['現金', '刷卡'])
+})
+
+test('單選選項上限 8 個（街口、全支付、Apple Pay…）', () => {
+  const opts = ['現金', '刷卡', 'Line Pay', '街口', '全支付', 'Apple Pay', '悠遊卡', '一卡通', '台灣Pay', '轉帳']
+  assert.deepEqual(checkFieldDraft({ name: '支付方式', field_type: 'select', options: opts }, []).field.options, opts.slice(0, 8))
+})
+
+test('額度：建欄位提案與護欄攔截不扣，一般查詢照扣', () => {
+  for (const a of ['create_custom_field', 'field_rejected', 'needs_clarification', 'out_of_scope']) assert.equal(isBillableQueryAction(a), false, a)
+  for (const a of ['structured_query', 'reasoning_analysis', undefined]) assert.equal(isBillableQueryAction(a), true, String(a))
 })
 
 test('確定性萃取（GPT 失敗備援）', () => {
