@@ -6,9 +6,6 @@ export default defineEventHandler(async (event) => {
 
   const { image } = await readBody(event)
 
-  console.log('[analyze-receipt] config.openaiApiKey 前10碼:', config.openaiApiKey?.slice(0, 10) ?? '❌ 空')
-  console.log('[analyze-receipt] process.env.OPENAI_API_KEY 前10碼:', process.env.OPENAI_API_KEY?.slice(0, 10) ?? '❌ 空')
-  console.log('[analyze-receipt] 最終使用 apiKey 前10碼:', apiKey.slice(0, 10) || '❌ 完全沒有')
   console.log('[analyze-receipt] image 長度:', image?.length ?? 0)
   console.log('[analyze-receipt] image 前30字:', image?.slice(0, 30) ?? '(空)')
 

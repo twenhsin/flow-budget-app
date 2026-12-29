@@ -87,6 +87,15 @@ test('紀錄列表分流：短屬性印在類別同行（超過 10 字截斷）�
   assert.deepEqual(splitFieldDisplay({ 'f-pay': '刷卡' }, FIELDS), { inline: [], notes: [] })
 })
 
+test('紀錄列表分流：非備註類欄位不論名稱或類型，列表顯示開啟就接在類別同行', () => {
+  const place = { ...F_PLACE, is_visible: true }
+  for (const pay of [{ ...F_PAY, options: ['現金', '信用卡'], is_visible: true }, { ...F_PAY, field_type: 'text', options: [], is_visible: true }]) {
+    assert.deepEqual(splitFieldDisplay({ 'f-pay': '信用卡', 'f-place': 'momo' }, [pay, place]), { inline: ['信用卡', 'momo'], notes: [] }, pay.field_type)
+  }
+  // 沒有支付方式欄位時，AI 把「信用卡」填進備註 → 只會出現在筆記圖示（欄位設定的問題，不是分流錯誤）
+  assert.deepEqual(splitFieldDisplay({ 'f-note': '信用卡', 'f-place': 'momo' }, [place, F_NOTE]), { inline: ['momo'], notes: [{ name: '備註', value: '信用卡' }] })
+})
+
 test('欄位提案清理：去掉「欄位」字尾、單選無選項改為文字、選項去重', () => {
   assert.deepEqual(checkFieldDraft({ name: '「備註」欄位', field_type: 'text', options: [] }, []).field, { name: '備註', field_type: 'text', options: [] })
   assert.deepEqual(checkFieldDraft({ name: '支付方式', field_type: 'select', options: [] }, []).field, { name: '支付方式', field_type: 'text', options: [] })

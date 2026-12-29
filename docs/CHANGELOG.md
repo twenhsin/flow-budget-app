@@ -2,6 +2,14 @@
 
 ## 2026-12-29
 
+### 上線前收尾
+- **安全**：刪除 `server/api/analyze-receipt.post.ts` 中 3 行會把 OpenAI 金鑰前 10 碼印到 Vercel log 的程式碼。其他 server 程式已確認不會印出金鑰
+- **檢查「支付方式沒有接在類別同行」**：
+  - `splitFieldDisplay()` 的規則已確認：只要不是備註類（名稱含備註、筆記、說明、心得的文字欄位），且列表顯示開啟，不論名稱或類型（單選、文字）都接在類別同行
+  - 能重現這個現象的唯一情況：使用者沒有建立「支付方式」欄位，AI 把「信用卡」填進備註
+  - 新增回歸測試，`custom-fields.test` 共 22/22
+- `npm run build` 通過；寫死值掃描違規數不變
+
 ### Phase 2 驗收修正（Kelly 手機實測 4 點）
 - **1. 筆記圖示與等距對齊**（`pages/records.vue`）：
   - 圓圈 Info 圖示改成 Lucide `StickyNote`（20px，線寬與編輯圖示一致）
