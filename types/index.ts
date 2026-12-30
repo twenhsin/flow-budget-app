@@ -13,6 +13,8 @@ export interface BudgetRecord {
   custom_data?: Record<string, string>
   /** 消費日期 YYYY-MM-DD（確認頁與編輯面板用；存檔時換成 created_at，constants/entryDate.ts） */
   date?: string
+  /** 固定支出自動入帳的月份（YYYY-MM）；有值時列表顯示 ↻ */
+  recurring_month?: string | null
 }
 
 export type { CustomField, CustomFieldDraft, CustomFieldType } from '~/constants/customFields'

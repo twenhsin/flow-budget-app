@@ -19,6 +19,10 @@
       <div class="month-summary">
         <span class="summary-label">支出</span>
         <span class="summary-total">-{{ monthTotal }}</span>
+        <button class="recurring-btn" :class="{ active: recurringActiveCount > 0 }" @click="recurringModalVisible = true">
+          <Repeat :size="14" :stroke-width="2" />
+          固定支出{{ recurringActiveCount > 0 ? ` (${recurringActiveCount})` : '' }}
+        </button>
         <button class="field-settings-btn" aria-label="欄位設定" title="欄位設定" @click="fieldsModalVisible = true">
           <SlidersHorizontal :size="18" :stroke-width="1.8" />
         </button>
@@ -48,7 +52,7 @@
             <div class="row-info">
               <span class="row-name">{{ record.name }}</span>
               <!-- 類別同行：列表顯示中的單選欄位值以 · 並排，過長截斷；文字欄位只在編輯面板顯示 -->
-              <span class="row-cat">{{ recordSubtitle(record.category, record.custom_data, customFields) }}</span>
+              <span class="row-cat">{{ recordSubtitle(record.category, record.custom_data, customFields, !!record.recurring_month) }}</span>
             </div>
             <div class="row-trail">
               <span class="row-amount">-{{ record.amount }}</span>
@@ -115,6 +119,7 @@
     />
 
     <CustomFieldsModal :visible="fieldsModalVisible" @close="fieldsModalVisible = false" />
+    <RecurringExpensesModal :visible="recurringModalVisible" @close="recurringModalVisible = false" @changed="fetchRecords" />
 
     <!-- Saving Overlay -->
     <div v-if="isSaving" class="saving-overlay">
@@ -131,7 +136,7 @@
 </template>
 
 <script setup lang="ts">
-import { SlidersHorizontal } from 'lucide-vue-next'
+import { Repeat, SlidersHorizontal } from 'lucide-vue-next'
 import type { BudgetRecord } from '~/types'
 import { recordSubtitle } from '~/constants/customFields'
 import { dateToCreatedAt, formatEntryDate, localDateKey } from '~/constants/entryDate'
@@ -248,6 +253,7 @@ watch([year, month], fetchRecords, { immediate: true })
 watch(() => user.value?.id, () => {
   fetchRecords()
   loadCustomFields()
+  checkRecurring()
 })
 
 // Category icons
@@ -259,8 +265,22 @@ const catColor = (name: string) => getCatColor(name) ?? catColorBuiltin(name)
 const { customFields, load: loadCustomFields } = useCustomFields()
 const fieldsModalVisible = ref(false)
 
+// 固定支出：進入紀錄頁時檢查自動入帳，有新紀錄就重新載入並提示
+const { activeCount: recurringActiveCount, load: loadRecurring, runDue } = useRecurringExpenses()
+const recurringModalVisible = ref(false)
+const checkRecurring = async () => {
+  await loadRecurring()
+  const count = await runDue()
+  if (!count) return
+  await fetchRecords()
+  recordToastMsg.value = `已自動記錄 ${count} 筆固定支出`
+  showRecordToast.value = true
+  setTimeout(() => { showRecordToast.value = false }, 3000)
+}
+
 onMounted(async () => {
   await Promise.all([loadCategories(), loadCustomFields()])
+  checkRecurring()
   await refreshRemaining()
 })
 
@@ -517,8 +537,33 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   letter-spacing: -0.02em;
 }
 
-.field-settings-btn {
+.recurring-btn {
   margin-left: auto;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-family: 'Noto Sans TC', sans-serif;
+  font-size: var(--size-label);
+  color: var(--text-soft);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.recurring-btn.active {
+  color: var(--accent);
+}
+
+.recurring-btn:active {
+  background: rgba(224, 122, 79, 0.1);
+}
+
+.field-settings-btn {
   align-self: center;
   width: 36px;
   height: 36px;

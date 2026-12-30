@@ -2,6 +2,28 @@
 
 ## 2026-12-30
 
+### 固定支出 Phase 1：資料表、紀錄頁管理、自動入帳
+- **⚠️ 需手動執行 migration**：`supabase/migrations/005_recurring_expenses.sql`（Supabase SQL Editor）。未執行前讀取規則會失敗並視為沒有規則，其他功能不受影響
+- **資料表**：
+  - 新增 `recurring_expenses`：品項、金額、類別、每月扣款日 1～31、`custom_data`、`is_active`、`last_triggered_month`（YYYY-MM）、RLS 限本人
+  - `expenses` 新增 `recurring_id`（刪除規則時清空）與 `recurring_month`（↻ 標記依據，刪除規則後仍保留）
+  - 唯一索引 `(recurring_id, recurring_month)`：同一規則同月最多一筆，多裝置同時開啟也不會重複
+- **規則邏輯**（新增 `constants/recurring.ts`，純函式）：
+  - `chargeDate()` 扣款日超過當月天數時對齊月底
+  - `skipMonthIfPast()` 新建、恢復啟用、修改扣款日時，本月扣款日已過（不含今天）就本月不補扣
+  - `dueCharges()` 只看本月；`runRecurringCharges()` 先寫紀錄、再更新 `last_triggered_month`，紀錄已存在視為已入帳並補更新
+  - 只處理本月：長時間沒開 App，之前漏掉的月份不補記
+- **自動入帳**（新增 `composables/useRecurringExpenses.ts`、`plugins/recurring.client.ts`）：
+  - App 啟動（登入狀態還原後）與進入紀錄頁時執行，同一帳號同一天只跑一次，同時觸發只跑一次
+  - 消費日期為該月扣款日上午 9 點，帶入品項、金額、類別與現存欄位的預設值
+  - 紀錄頁有新入帳時重新載入並提示「已自動記錄 N 筆固定支出」
+- **紀錄頁**：總金額右側新增「固定支出 (N)」按鈕，開啟 `RecurringExpensesModal.vue`（新增、編輯、刪除、啟用／暫停）；建立時扣款日就是今天會立即入帳
+- **↻ 標記**：`recordSubtitle()` 新增第 4 個參數，紀錄頁與查詢結果頁的自動入帳紀錄第二行最後加「↻」
+- **查帳資料來源**：`dbRowSource()` 改為 `select('*')` 再挑欄位回傳（新欄位未建立時查詢不會失敗，也不把 `user_id` 等送到前端）
+- **範圍**：僅登入用戶；訪客開啟彈窗會看到「登入後即可設定固定支出」
+- **測試**：新增 `scripts/eval/recurring.test.mjs` 13/13（31 號遇 2 月／4 月／閏年、同月重複執行、兩台裝置同時執行、更新失敗重試、寫入失敗不標記、新建已過扣款日不補扣、扣款日當天立即入帳、暫停、恢復、入帳內容、規則驗證、↻ 標記）；`custom-fields.test` 34/34、`query-fields.test` 19/19、`parse-entry.test` 20/20、`query-reasoning.test` 26/26、等價比對 0 不一致
+- **檢查**：寫死值掃描違規數不變；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤
+
 ### 查詢結果頁明細顯示欄位值、複合條件取交集
 - **查詢結果頁**（`query-result.vue`）：原本明細第二行只印類別，也沒載入欄位定義。現在載入該帳號欄位，6 個明細版型的第二行都改用與紀錄頁共用的 `recordSubtitle()`（`constants/customFields.ts`）：類別 · 列表顯示中的單選欄位值；`.item-cat` 單行截斷，右側日期與金額不動
 - **複合條件**（`queryRouter.ts` `routerToPlan()`、`queryExecutor.ts` 新增 `all` 篩選）：

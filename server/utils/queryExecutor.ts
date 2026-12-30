@@ -15,6 +15,8 @@ export interface ExpenseRow {
   created_at: string
   /** 自訂欄位值，key 為欄位 id（已刪除欄位的舊值不會被任何篩選比對到） */
   custom_data?: Record<string, string> | null
+  /** 固定支出自動入帳的月份；查詢結果頁顯示 ↻ */
+  recurring_month?: string | null
 }
 
 export interface QueryFilter {
@@ -89,7 +91,8 @@ export function dbRowSource(client: any, userId: string): RowSource {
     for (let offset = 0; ; offset += PAGE_SIZE) {
       const { data, error } = await client
         .from('expenses')
-        .select('id, name, amount, category, created_at, custom_data')
+        // 用 * 而非列舉欄位：固定支出欄位（migration 005）尚未建立時查詢也不會失敗
+        .select('*')
         .eq('user_id', userId)
         .gte('created_at', from)
         .lt('created_at', toExclusive)
@@ -99,7 +102,11 @@ export function dbRowSource(client: any, userId: string): RowSource {
         console.error('[queryExecutor] Supabase 查詢失敗:', error)
         throw createError({ statusCode: 500, message: error.message })
       }
-      rows.push(...(data ?? []))
+      // 只回傳計算與顯示需要的欄位（不把 user_id、ai_category 等送到前端）
+      rows.push(...(data ?? []).map((r: ExpenseRow) => ({
+        id: r.id, name: r.name, amount: r.amount, category: r.category, created_at: r.created_at,
+        custom_data: r.custom_data, recurring_month: r.recurring_month,
+      })))
       if (!data || data.length < PAGE_SIZE) return rows
     }
   }

@@ -90,6 +90,12 @@
    - 確認頁（`components/RecordTable.vue`）：整批都不是今天時，資訊區日期改為 `2026-12-29（昨天）`，`var(--accent)`、字重 500；多筆日期不同時，非今天的那幾筆在類別下方加一行 `var(--size-label)` accent 日期，點擊開啟編輯面板。
    - 編輯面板（`EditSheet.vue`）「消費日期」：原生 `<input type="date">`，沿用 `.edit-field input` 樣式（16px），最小高度 44px、文字靠左，不可選未來日期。
 
+7. **固定支出（Phase 1）**：
+   - 紀錄頁頂部入口（`pages/records.vue` `.recurring-btn`）：放在總金額右側、欄位設定按鈕左邊；28px 高 pill、`1px solid var(--border-accent)`、透明底、`var(--size-label)`，Lucide `Repeat` 14px＋「固定支出」，有啟用中規則時加數量「固定支出 (2)」並改為 `var(--accent)` 字色。
+   - 管理彈窗（`components/RecurringExpensesModal.vue`）：沿用自訂欄位彈窗規格（遮罩 `var(--overlay)`＋`blur(4px)`、`var(--surface-solid)`、`var(--radius-lg)`、`var(--shadow-modal)`、最大寬度 382px）。每列為摘要「Netflix · $390 · 每月 5 號」＋第二行類別與欄位值、啟用開關（`component.toggle`）、編輯與刪除圖示；暫停的規則摘要改為 `var(--text-soft)`、第二行顯示「已暫停」。刪除二次確認在列內展開。
+   - 新增／編輯表單疊在管理彈窗上（z-index 400）：品項、金額與每月扣款日（同一列）、類別（原生 `select`），自訂欄位比照編輯面板（單選 pill＋自由輸入框、文字欄位輸入框），輸入框一律 16px、最小高度 44px。
+   - 自動入帳的消費在紀錄頁與查詢結果頁第二行最後加 ` · ↻`（`recordSubtitle()` 第 4 個參數），沿用第二行的 `var(--text-soft)`，不影響右側金額。
+
 ---
 
 ## 四、允許保留的 Hardcoded 例外清單
@@ -118,6 +124,7 @@
 ---
 
 ## 修訂紀錄（Revision Log）
+- **2026-12-30**：第三節新增第 7 點「固定支出」：紀錄頁入口按鈕、管理彈窗與編輯表單、自動入帳紀錄的 ↻ 標記。
 - **2026-12-30**：第三節查詢結果頁規格新增明細第二行（`.item-cat`）與紀錄頁共用欄位外顯規則、單行截斷。
 - **2026-12-30**：第三節第 5 點新增編輯面板單選欄位的自由輸入框與「列表隱藏」標籤。
 - **2026-12-30**：第三節第 4 點改寫：紀錄列表只在類別行顯示「列表顯示」開啟的單選欄位，文字欄位只在編輯面板；移除右側筆記槽位、氣泡與 token `component.record-row.info-slot-width`／`info-slot-gap`（`main.css` 的 `--record-info-slot`／`--record-info-gap` 一併移除）。

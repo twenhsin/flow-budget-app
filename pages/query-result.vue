@@ -711,9 +711,9 @@ const { categories, getCatColor, load: loadCategories } = useUserCategories()
 const catColor = (name: string) => getCatColor(name) ?? catColorBuiltin(name)
 const { checkQuota, incrementQuota } = useQuota()
 const { customFields, load: loadCustomFields, proposeField, applyFieldCommand } = useCustomFields()
-// 明細第二行與紀錄頁同一套規則：類別 · 列表顯示中的單選欄位值（文字欄位不顯示）
+// 明細第二行與紀錄頁同一套規則：類別 · 列表顯示中的單選欄位值（文字欄位不顯示）· 固定支出 ↻
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const itemSubtitle = (item: any) => recordSubtitle(item.category, item.custom_data, customFields.value)
+const itemSubtitle = (item: any) => recordSubtitle(item.category, item.custom_data, customFields.value, !!item.recurring_month)
 const quotaModalReason = ref<'quota' | 'expired' | null>(null)
 const quotaRemaining = ref<number | null>(null)
 
