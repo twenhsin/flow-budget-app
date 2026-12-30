@@ -12,7 +12,7 @@ export interface CustomField {
   name: string
   field_type: CustomFieldType
   options: string[]
-  /** 僅控制紀錄列表是否顯示 Info 圖示；隱藏的欄位 AI 照常萃取、表單與查帳照常使用（決策 B） */
+  /** 僅控制紀錄列表是否顯示這個欄位；隱藏的欄位 AI 照常萃取、確認頁與編輯面板、查帳照常使用（決策 B） */
   is_visible: boolean
   sort_order: number
 }
@@ -26,7 +26,7 @@ export const FIELD_NAME_MAX = 6
 export const FIELD_OPTION_MAX = 10
 export const FIELD_OPTIONS_LIMIT = 8
 export const FIELD_VALUE_MAX = 50
-/** 紀錄列表類別同行顯示的欄位值上限（超過截斷加「…」，完整內容收在筆記圖示氣泡） */
+/** 紀錄列表類別同行顯示的欄位值上限（超過截斷加「…」，完整內容在編輯面板查看） */
 export const FIELD_INLINE_MAX = 10
 
 // 會改變交易性質（收入、資產）的詞：一律攔截
@@ -121,39 +121,19 @@ export function detectFieldIntent(text: string): string | null {
   return m ? m[1] : null
 }
 
-/** 備註類欄位（或其他長文字）：不印在紀錄列表的類別同行，收在右側筆記圖示 */
-const NOTE_NAME_RE = /備註|筆記|註記|說明|心得|memo|note/i
-export const isNoteField = (f: Pick<CustomField, 'name' | 'field_type'>) => f.field_type === 'text' && NOTE_NAME_RE.test(f.name)
-
-export interface FieldDisplay {
-  /** 類別同行顯示的短屬性值（已截斷） */
-  inline: string[]
-  /** 筆記圖示氣泡的內容：備註類欄位＋被截斷的短屬性（完整值） */
-  notes: { name: string; value: string }[]
-}
-
 /**
- * 紀錄列表的自訂欄位分流（只看「列表顯示」開啟的現存欄位，決策 B／C）
- * 單選與一般文字欄位 → 類別同行（超過 FIELD_INLINE_MAX 字截斷）；備註類 → 筆記圖示
+ * 紀錄列表類別同行要顯示的欄位值（決策 B／C）
+ * 只顯示「列表顯示」開啟的現存單選欄位，依欄位順序；超過 FIELD_INLINE_MAX 字截斷
+ * 文字欄位（備註、說明…）一律不在列表顯示，只在編輯面板查看與修改
  */
-export function splitFieldDisplay(data: unknown, fields: CustomField[]): FieldDisplay {
+export function listFieldValues(data: unknown, fields: CustomField[]): string[] {
   const live = liveCustomData(data, fields)
-  const out: FieldDisplay = { inline: [], notes: [] }
-  for (const f of fields) {
-    const v = live[f.id]?.trim()
-    if (!f.is_visible || !v) continue
-    if (isNoteField(f)) {
-      out.notes.push({ name: f.name, value: v })
-      continue
-    }
-    const chars = [...v]
-    if (chars.length > FIELD_INLINE_MAX) {
-      out.inline.push(`${chars.slice(0, FIELD_INLINE_MAX).join('')}…`)
-      out.notes.push({ name: f.name, value: v })
-    }
-    else out.inline.push(v)
-  }
-  return out
+  return fields
+    .filter(f => f.field_type === 'select' && f.is_visible && live[f.id]?.trim())
+    .map((f) => {
+      const chars = [...live[f.id].trim()]
+      return chars.length > FIELD_INLINE_MAX ? `${chars.slice(0, FIELD_INLINE_MAX).join('')}…` : chars.join('')
+    })
 }
 
 // ─── 單選選項的常用簡稱 ────────────────────────────────────────────────────────

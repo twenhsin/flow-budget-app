@@ -29,10 +29,6 @@
   --error-bg: rgba(200, 60, 60, 0.9);
   --notification: #E05252;
 
-  /* Component */
-  --record-info-slot: 32px;
-  --record-info-gap: 12px;
-
   /* Radius */
   --radius-lg: 24px;
   --radius-md: 16px;

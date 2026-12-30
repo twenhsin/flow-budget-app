@@ -176,7 +176,7 @@ export function buildParsePrompt(opts: {
   availableCategories: string[]
   corrections: ItemCategory[]
   history: ItemCategory[]
-  /** 使用者自訂欄位（含隱藏欄位：隱藏只影響列表 Info 圖示，萃取照常） */
+  /** 使用者自訂欄位（含隱藏欄位：隱藏只影響紀錄列表顯示，萃取照常） */
   customFields?: CustomField[]
 }): string {
   const { availableCategories, corrections, history, customFields = [] } = opts

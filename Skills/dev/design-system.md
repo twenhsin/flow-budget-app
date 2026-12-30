@@ -69,11 +69,10 @@
    - **推理總結（`.qr-insight`）**：位於總計區與內容區之間，背景透明、`padding: 0 24px 24px`；標籤「AI 觀察」與內文皆為 `var(--size-label)`（12px），標籤用 `var(--accent)`、內文用 `var(--text)`。僅在 `action === 'reasoning_analysis'` 且有 `summary_text` 時顯示。
    - **反問快捷選項（`.qr-clarify` / `.qr-chip`）**：追問句放在 header 的 `.qr-title`，選項列背景透明、`padding: 24px`、間距 `8px`；按鈕為 pill（`var(--radius-pill)`）、`var(--surface)` 底、`1px solid var(--border-accent)` 框、`var(--accent)` 字色、`var(--size-label)` 字級，hover／active 使用第四節第 2 點的淡色染 `rgba(224, 122, 79, 0.1)`。
 
-4. **紀錄列表右側固定槽位與欄位分流（`pages/records.vue`）**：
-   - 每列右側 `.row-trail` 固定為 `[金額] [筆記槽位] [編輯]`，三欄之間**不用 gap**：筆記槽位寬高 `var(--record-info-slot)`（`component.record-row.info-slot-width`＝32px）、左側 `margin-left: var(--record-info-gap)`（`component.record-row.info-slot-gap`＝12px＝編輯鈕內距 (44−20)/2），筆記圖示左右留白因此完全等寬（各 18px）。
-   - 筆記圖示為 Lucide `StickyNote` 20px、線寬 2（與編輯圖示一致）、`var(--text-soft)`，按下／展開時 `var(--accent)`＋淡色染。只有該筆有「備註類」欄位值或被截斷的短屬性時才渲染；否則槽位保留同寬透明占位，所有金額嚴格垂直對齊、列高不變。
-   - **欄位分流**（`splitFieldDisplay()`，只看「列表顯示」開啟的欄位）：單選與一般文字欄位印在類別同行，以 ` · ` 並排（例：`3C產品 · 信用卡 · momo`），每個值超過 10 字截斷加「…」；名稱含備註／筆記／註記／說明／心得的文字欄位不印在同行，收進筆記圖示。`.row-cat` 為 `nowrap`＋`ellipsis`，375px 寬度不換行。欄位名稱上限 6 字。
-   - 點擊展開輕量氣泡：`position: fixed`，放在列表外層（日期卡片有 `overflow: hidden` 與動畫 transform，放在列內會被裁切）；`var(--surface-solid)` 底、`var(--radius-md)`、`var(--shadow-modal)`、`var(--size-label)`，欄位名 `var(--text-soft)`、值 `var(--text)`。下方空間不足時往上展開；捲動列表或點空白處關閉。
+4. **紀錄列表的欄位顯示與右側排版（`pages/records.vue`）**：
+   - 每列右側 `.row-trail` 為 `[金額] [編輯]`，兩者緊接、不留占位槽位；編輯鈕 44px、圖示 20px，內距即為與金額的間距。
+   - **類別行**（`listFieldValues()`）：只顯示 `field_type = 'select'` 且「列表顯示」開啟的欄位，有值時依欄位順序以 ` · ` 接在類別後（例：`飲料 · 街口支付 · 全家`），每個值超過 10 字截斷加「…」。`.row-cat` 為 `nowrap`＋`ellipsis`，375px 寬度不換行。欄位名稱上限 6 字。
+   - **文字欄位**（備註、說明、備忘錄等所有 `text` 欄位）一律不在列表顯示，只在 `EditSheet.vue` 查看與修改；編輯面板顯示所有現存欄位，含列表隱藏的欄位。
    - 頂部總金額右側的「欄位設定」按鈕：36px 圓形透明按鈕、Lucide `SlidersHorizontal` 18px、`var(--text-soft)`，開啟 `CustomFieldsModal.vue`。
 5. **自訂欄位元件**：
    - `CustomFieldsModal.vue`（欄位設定）與 `CustomFieldEditor.vue`（新增／編輯欄位）：遮罩 `var(--overlay)`＋`blur(4px)`、卡片 `var(--surface-solid)`＋`var(--radius-lg)`＋`var(--shadow-modal)`、最大寬度 382px。
@@ -116,6 +115,7 @@
 ---
 
 ## 修訂紀錄（Revision Log）
+- **2026-12-30**：第三節第 4 點改寫：紀錄列表只在類別行顯示「列表顯示」開啟的單選欄位，文字欄位只在編輯面板；移除右側筆記槽位、氣泡與 token `component.record-row.info-slot-width`／`info-slot-gap`（`main.css` 的 `--record-info-slot`／`--record-info-gap` 一併移除）。
 - **2026-12-30**：第三節新增第 6 點（首頁輪播提示、確認頁與編輯面板的日期）；`main.css` 新增 `--duration-slow`（對應既有 `primitive.duration.slow` 0.5s）。
 - **2026-12-25**：從舊版 `CLAUDE.md` 抽離視覺規範並建立初版 `Skills/dev/design-system.md`，確立 `tokens.json` 單一事實來源、查詢結果頁鎖定規格及外部設計防飄移收斂 SOP。
 - **2026-12-25**：`scan-hardcoded-values.js` 改為動態讀取 `tokens.json` 並內建第四節白名單，第五節補 `--verbose` 用法；新增字級 CSS 變數（`--size-*`）並於第二節明訂引用方式；第三節查詢結果頁字級規格由「全頁統一 12px」更正為「明細列表與說明文字統一 12px」，與實際畫面一致。

@@ -12,7 +12,7 @@ import { mockClient, mockOpenAI } from './harness/mock-db.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const imp = p => import(pathToFileURL(path.join(ROOT, p)).href)
-const { detectFieldCommand, detectFieldIntent, checkFieldDraft, liveCustomData, splitFieldDisplay, matchOption, findOptionAtEdge, FIELD_REJECT_INCOME } = await imp('constants/customFields.ts')
+const { detectFieldCommand, detectFieldIntent, checkFieldDraft, liveCustomData, listFieldValues, matchOption, findOptionAtEdge, FIELD_REJECT_INCOME } = await imp('constants/customFields.ts')
 const { extractCustomData, extractFieldDraft, fillOptionsFromName, normalizeMemoryNames, parseFieldCommand, stripFieldText } = await imp('server/utils/customFields.ts')
 const { guessCategoryByKeyword } = await imp('server/utils/entryMath.ts')
 const { isComposingEnter } = await imp('utils/keyboard.ts')
@@ -84,23 +84,30 @@ test('模糊意圖（首頁紀錄 Tab）：沒有金額的「新增／增加／�
   for (const t of ['加油', '新增午餐100', '增加消費地點欄位', '今天新增了很多花費', '午餐 150 刷卡', '增加']) assert.equal(detectFieldIntent(t), null, t)
 })
 
-test('紀錄列表分流：短屬性印在類別同行（超過 10 字截斷），備註類與被截斷的完整值收進筆記圖示', () => {
-  const place = { ...F_PLACE, is_visible: true }
-  const fields = [F_NOTE, { ...F_PAY, is_visible: true }, place]
-  const d = splitFieldDisplay({ 'f-pay': '刷卡', 'f-place': 'momo購物網站台灣官方旗艦店', 'f-note': '送媽媽的生日禮物', 'f-deleted': 'x' }, fields)
-  assert.deepEqual(d.inline, ['刷卡', 'momo購物網站台灣…'])
-  assert.deepEqual(d.notes, [{ name: '備註', value: '送媽媽的生日禮物' }, { name: '消費地點', value: 'momo購物網站台灣官方旗艦店' }])
-  // 列表隱藏的欄位（決策 B）兩邊都不顯示
-  assert.deepEqual(splitFieldDisplay({ 'f-pay': '刷卡' }, FIELDS), { inline: [], notes: [] })
+test('紀錄列表：單選欄位依序接在類別後（超過 10 字截斷），文字欄位一律不顯示', () => {
+  const pay = { ...F_PAY, options: ['現金', '街口支付'], is_visible: true }
+  const store = { id: 'f-store', user_id: 'u1', name: '店家', field_type: 'select', options: ['全家', '7-11 統一超商信義門市店'], is_visible: true, sort_order: 3 }
+  const fields = [F_NOTE, pay, { ...F_PLACE, is_visible: true }, store]
+  assert.deepEqual(listFieldValues({ 'f-pay': '街口支付', 'f-store': '全家', 'f-place': 'momo', 'f-note': '送媽媽的生日禮物', 'f-deleted': 'x' }, fields), ['街口支付', '全家'])
+  assert.deepEqual(listFieldValues({ 'f-store': '7-11 統一超商信義門市店' }, fields), ['7-11 統一超商信…'])
+  // 文字欄位不論名稱（備註、說明、備忘錄、其他）都不顯示
+  for (const name of ['備註', '說明', '備忘錄', '同行者']) {
+    assert.deepEqual(listFieldValues({ 'f-t': '內容' }, [{ ...F_NOTE, id: 'f-t', name, is_visible: true }]), [], name)
+  }
+  assert.deepEqual(listFieldValues({ 'f-pay': '   ' }, fields), [], '空白值不顯示')
 })
 
-test('紀錄列表分流：非備註類欄位不論名稱或類型，列表顯示開啟就接在類別同行', () => {
-  const place = { ...F_PLACE, is_visible: true }
-  for (const pay of [{ ...F_PAY, options: ['現金', '信用卡'], is_visible: true }, { ...F_PAY, field_type: 'text', options: [], is_visible: true }]) {
-    assert.deepEqual(splitFieldDisplay({ 'f-pay': '信用卡', 'f-place': 'momo' }, [pay, place]), { inline: ['信用卡', 'momo'], notes: [] }, pay.field_type)
-  }
-  // 沒有支付方式欄位時，AI 把「信用卡」填進備註 → 只會出現在筆記圖示（欄位設定的問題，不是分流錯誤）
-  assert.deepEqual(splitFieldDisplay({ 'f-note': '信用卡', 'f-place': 'momo' }, [place, F_NOTE]), { inline: ['momo'], notes: [{ name: '備註', value: '信用卡' }] })
+test('紀錄列表：列表隱藏的單選欄位不顯示（決策 B），重新開啟後即顯示', () => {
+  const hidden = { ...F_PAY, options: ['街口支付'], is_visible: false }
+  assert.deepEqual(listFieldValues({ 'f-pay': '街口支付' }, [hidden]), [])
+  assert.deepEqual(listFieldValues({ 'f-pay': '街口支付' }, [{ ...hidden, is_visible: true }]), ['街口支付'])
+})
+
+test('「街口」→ 存成選項原文「街口支付」，紀錄列表顯示「飲料 · 街口支付」', async () => {
+  const pay = { ...F_PAY, options: ['現金', '街口支付'], is_visible: true }
+  const custom = extractCustomData({ 支付方式: '街口' }, '沙士 49 街口', [pay])
+  assert.deepEqual(custom, { 'f-pay': '街口支付' })
+  assert.equal(['飲料', ...listFieldValues(custom, [pay])].join(' · '), '飲料 · 街口支付')
 })
 
 test('欄位提案清理：去掉「欄位」字尾、單選無選項改為文字、選項去重', () => {
@@ -292,9 +299,9 @@ test('首頁輪播提示：依現存欄位動態組裝，欄位滿 3 個不再�
   const full = buildInputHints('record', [pay, place, note])
   assert.equal(full.length, 7)
   assert.ok(!full.some(h => h.startsWith('想多記一項')), '已達 3 個上限不顯示引導句')
-  assert.equal(full[6], '試試：拿鐵 70 備註請同事')
+  assert.equal(full[6], '試試：午餐 150 客戶聚餐')
   assert.equal(buildInputHints('query', [place, pay]).at(-1), '試試：這個月用街口支付花了多少？')
-  assert.equal(buildInputHints('record', [{ ...place, id: 'f-x', name: '同行者' }])[4], '試試在消費後補上同行者')
+  assert.equal(buildInputHints('record', [{ ...place, id: 'f-x', name: '同行者' }])[4], '試試：午餐 150 客戶聚餐')
 })
 
 let fail = 0

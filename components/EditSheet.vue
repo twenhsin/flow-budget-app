@@ -74,7 +74,7 @@
           <input v-model="dateValue" class="edit-date" type="date" :max="todayKey" required>
         </div>
 
-        <!-- 自訂欄位：含列表隱藏的欄位（決策 B：隱藏只影響紀錄列表的 Info 圖示） -->
+        <!-- 自訂欄位：一律顯示所有現存欄位，含列表隱藏的欄位與文字欄位（決策 B：隱藏只影響紀錄列表） -->
         <div v-for="f in customFields" :key="f.id" class="edit-field">
           <label>{{ f.name }}</label>
           <div v-if="f.field_type === 'select'" class="field-pills">

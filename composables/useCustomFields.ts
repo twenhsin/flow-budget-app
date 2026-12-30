@@ -36,7 +36,8 @@ const FIELD_COMMAND_FAILED = '新增欄位失敗，請稍後再試。'
 
 export function useCustomFields() {
   const customFields = useState<CustomField[]>('customFields', () => [])
-  const loaded = useState<boolean>('customFieldsLoaded', () => false)
+  // 記住是替誰載入的（使用者 id 或 guest）：登入狀態還沒還原時先載到訪客欄位，之後換帳號要重新載入，否則列表會用錯的欄位定義
+  const loadedFor = useState<string | null>('customFieldsLoadedFor', () => null)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = useSupabaseClient() as any
   const user = useSupabaseUser()
@@ -44,7 +45,8 @@ export function useCustomFields() {
   const sortFields = (list: CustomField[]) => [...list].sort((a, b) => a.sort_order - b.sort_order)
 
   const load = async (force = false) => {
-    if (!import.meta.client || (loaded.value && !force)) return
+    const owner = user.value?.id ?? 'guest'
+    if (!import.meta.client || (loadedFor.value === owner && !force)) return
     if (user.value) {
       const { data, error } = await supabase
         .from('user_custom_fields')
@@ -57,7 +59,7 @@ export function useCustomFields() {
     else {
       customFields.value = sortFields(getGuestCustomFields())
     }
-    loaded.value = true
+    loadedFor.value = owner
   }
 
   const dbErrorMessage = (error: { message?: string; code?: string }) =>

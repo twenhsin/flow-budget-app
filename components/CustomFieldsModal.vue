@@ -6,7 +6,7 @@
           <div class="cfm-title">欄位設定</div>
           <span class="cfm-count">{{ customFields.length }}/{{ MAX_CUSTOM_FIELDS }}</span>
         </div>
-        <p class="cfm-hint">關閉「列表顯示」只會隱藏紀錄列表的 Info 圖示，AI 記帳與查帳照常使用這個欄位。</p>
+        <p class="cfm-hint">關閉「列表顯示」只會在紀錄列表隱藏這個欄位，編輯面板、AI 記帳與查帳照常使用。文字欄位（如備註）只在編輯面板顯示。</p>
 
         <div v-if="customFields.length === 0" class="cfm-empty">
           還沒有自訂欄位。可以新增「支付方式」、「消費地點」或「備註」等消費屬性欄位。
@@ -76,7 +76,7 @@ import { MAX_CUSTOM_FIELDS, type CustomField, type CustomFieldDraft } from '~/co
 
 /**
  * 紀錄頁「欄位設定」彈窗（Skills/product/ai-prompt-builder.md 第二節第 5 點）
- * - 列表顯示開關：只控制紀錄列表 Info 圖示（決策 B）
+ * - 列表顯示開關：只控制紀錄列表是否顯示這個單選欄位（決策 B）
  * - 編輯名稱與選項、刪除（二次確認；舊值保留在資料庫，畫面與 AI 忽略，決策 C）、新增欄位（上限 3 個）
  */
 defineProps<{ visible: boolean }>()

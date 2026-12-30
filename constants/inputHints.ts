@@ -1,4 +1,4 @@
-import { isNoteField, MAX_CUSTOM_FIELDS, type CustomField } from './customFields'
+import { MAX_CUSTOM_FIELDS, type CustomField } from './customFields'
 import type { HomeTab } from '../types'
 
 /**
@@ -26,9 +26,7 @@ const SUGGESTED_FIELDS = ['消費地點', '支付方式', '備註']
 /** 單一自訂欄位的記帳示範句 */
 function fieldRecordHint(f: CustomField): string {
   if (f.field_type === 'select') return f.options.length ? `試試：沙士 49 ${f.options[0]}` : ''
-  if (LOCATION_NAME_RE.test(f.name)) return '試試：咖啡 85 便利商店'
-  if (isNoteField(f)) return `試試：拿鐵 70 ${f.name}請同事`
-  return `試試在消費後補上${f.name}`
+  return LOCATION_NAME_RE.test(f.name) ? '試試：咖啡 85 便利商店' : '試試：午餐 150 客戶聚餐'
 }
 
 export function buildInputHints(tab: HomeTab, fields: CustomField[]): string[] {

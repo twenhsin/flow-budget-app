@@ -68,7 +68,7 @@ AI 在未看過使用者真實帳本前，只會用通用常識盲猜。每次�
 - **資料表**（`supabase/migrations/004_custom_fields.sql`）：`user_custom_fields`（`name` 1–10 字（DB 約束；應用層上限 6 字，見護欄第 2 點）、`field_type` 為 `text`／`select`、`options` jsonb、`is_visible`、`sort_order`），同名（忽略大小寫與前後空白）唯一、每人最多 3 個（trigger `enforce_custom_field_limit` 保險）、RLS 限本人。消費值存在 `expenses.custom_data`（jsonb，預設 `{}`）。
 - **四條決策**：
   - **A｜key 一律是欄位 id**：`custom_data = { "<欄位 id>": "值" }`，改名不影響舊資料。
-  - **B｜「列表顯示」只控制紀錄列表的 Info 圖示**：關閉後 AI 記帳萃取、確認頁與編輯面板、查帳路由與推理**照常使用**；只有「刪除」才停用欄位。
+  - **B｜「列表顯示」只控制紀錄列表是否顯示該欄位**（列表只顯示單選欄位，文字欄位一律只在編輯面板）：關閉後 AI 記帳萃取、確認頁與編輯面板、查帳路由與推理**照常使用**；只有「刪除」才停用欄位。
   - **C｜刪除欄位不刪舊值**：`custom_data` 舊值留在資料庫，畫面與 AI 一律以現存欄位過濾（`liveCustomData()`）；編輯紀錄存檔時，已刪除欄位的舊值原樣保留。
   - **D｜紀錄、查詢兩個 Tab 都認得建欄位指令**：提案、確認卡片、護欄攔截都不扣額度。
 - **撈取**（`server/utils/customFields.ts` → `getCustomFields()`）：登入者從 DB 依 `sort_order` 撈；訪客的欄位定義存在 localStorage `guest_custom_fields`，由前端在 `parse-entry`／`query-expenses`／`field-command` 請求帶入 `customFields`，server 以 `sanitizeFields()` 清理（最多 3 個、格式不符丟棄）。訪客暫不做登入合併。
@@ -155,6 +155,7 @@ AI 在未看過使用者真實帳本前，只會用通用常識盲猜。每次�
 ---
 
 ## 修訂紀錄（Revision Log）
+- **2026-12-30**：第二節第 5 點決策 B 改為「列表顯示只控制紀錄列表」，紀錄列表只顯示單選欄位（文字欄位只在編輯面板）。
 - **2026-12-30**：第三節 A-1 新增相對日期換算（今天／昨天／前天／大前天，含無空格寫法）與品項時間詞剝離，記帳 prompt 補一條規則；記帳 Eval 新增 6 題（29/29 連續兩輪）。
 - **2026-12-26**：建立初版 `Skills/product/ai-prompt-builder.md`，確立從 Supabase 動態注入可用類別、手動修正習慣（解決標籤不記憶問題）與高頻消費詞彙的 System Prompt 組裝標準。
 - **2026-12-29**：記帳解析支援算式自動計算與單句多筆輸入：新增第三節 A-1（`entryMath.ts` 安全算式、`amount_expr` 原文驗證、確定性切分備援、逐筆套用修正記憶、整批扣 1 次額度）；API 改回傳 `expenses[]` 並保留舊欄位相容。
