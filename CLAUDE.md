@@ -23,7 +23,8 @@ flow-budget-app/
 │   │   └── scan-hardcoded-values.js # 視覺防呆檢查腳本（掃描未授權的寫死色碼與字級）
 │   └── product/                     # AI 行為與產品業務邏輯
 │       ├── ai-prompt-builder.md     # 呼叫 AI 前的 Supabase 真實資料與個人習慣注入規則
-│       └── query-action-library.md  # 查詢意圖路由表、雙軌推理模式與低信心澄清機制
+│       ├── query-action-library.md  # 查詢意圖路由表、雙軌推理模式與低信心澄清機制
+│       └── capability-driven-schema.md # 對話動態擴展結構（自訂欄位）的架構、護欄、生命週期與排版守則
 ├── pages/                           # index, records, query-result, analysis, account, auth
 ├── components/                      # EditSheet, RecordTable, CatIcon 等共用元件
 ├── composables/                     # useRecords, useUserCategories（含訪客 localStorage 合併邏輯）
@@ -37,7 +38,8 @@ flow-budget-app/
 執行任務前，必須先讀取對應的規格文件，嚴禁憑記憶猜測：
 1. **涉及 UI 排版、樣式微調、新增元件**：必須先讀取 `tokens.json` 與 `Skills/dev/design-system.md`。
 2. **涉及文字記帳解析、類別記憶、查帳對話邏輯**：必須先讀取 `Skills/product/ai-prompt-builder.md` 與 `Skills/product/query-action-library.md`。
-3. **涉及產品功能增刪或互動流程變更**：必須先讀取 `docs/DECISIONS.md` 確認未違反既有產品決策。
+3. **涉及自訂欄位、對話動態擴展資料結構（Capability-driven UI）、JSONB 擴充欄位或列表屬性排版**：必須先讀取 `Skills/product/capability-driven-schema.md`。
+4. **涉及產品功能增刪或互動流程變更**：必須先讀取 `docs/DECISIONS.md` 確認未違反既有產品決策。
 
 ---
 
