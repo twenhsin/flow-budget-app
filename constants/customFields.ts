@@ -130,6 +130,10 @@ export const isLocationField = (f: Pick<CustomField, 'name'>) => LOCATION_NAME_R
  * 只顯示「列表顯示」開啟的現存單選欄位，依欄位順序；超過 FIELD_INLINE_MAX 字截斷
  * 文字欄位（備註、說明…）一律不在列表顯示，只在編輯面板查看與修改
  */
+/** 紀錄清單第二行：類別 · 單選欄位值…（紀錄頁與查詢結果頁共用） */
+export const recordSubtitle = (category: string, data: unknown, fields: CustomField[]) =>
+  [category, ...listFieldValues(data, fields)].join(' · ')
+
 export function listFieldValues(data: unknown, fields: CustomField[]): string[] {
   const live = liveCustomData(data, fields)
   return fields

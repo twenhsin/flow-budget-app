@@ -18,9 +18,10 @@ Date.now = () => Date.parse('2026-12-26T04:30:00Z')
 const imp = p => import(pathToFileURL(path.join(ROOT, p)).href)
 const handler = (await imp('server/api/query-expenses.post.ts')).default
 const { matchesFilter, containsTerm } = await imp('server/utils/queryExecutor.ts')
-const { normalizeRouterOutput, applyNegationGuard, applyPlaceGroups } = await imp('server/utils/queryRouter.ts')
+const { normalizeRouterOutput, applyNegationGuard, applyPlaceGroups, routerToPlan } = await imp('server/utils/queryRouter.ts')
+const { getTwCalendar } = await imp('server/utils/queryDates.ts')
 const { toLine } = await imp('server/utils/queryReasoner.ts')
-const { detectFieldCommand, FIELD_REJECT_INCOME } = await imp('constants/customFields.ts')
+const { detectFieldCommand, recordSubtitle, FIELD_REJECT_INCOME } = await imp('constants/customFields.ts')
 
 const F_NOTE = { id: 'f-note', user_id: USER_ID, name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 0 }
 // 支付方式設為列表隱藏：查帳與推理仍要能用（決策 B）
@@ -42,7 +43,8 @@ const CUSTOM = {
   e07: { 'f-place': '7-11' },
   e08: { 'f-pay': '街口支付' },
   e10: { 'f-place': '蝦皮' },
-  e13: { 'f-place': '萊爾富', 'f-pay': '街口支付' },
+  e13: { 'f-place': '全家', 'f-pay': '街口支付' },
+  e03: { 'f-place': '萊爾富' },
   e19: { 'f-place': '全家' }, // 11 月，不在本月範圍
 }
 const rows = expenses.map(e => ({ ...e, custom_data: CUSTOM[e.id] ?? {} }))
@@ -51,7 +53,8 @@ const decTotal = dec.reduce((s, e) => s + e.amount, 0)
 const code = id => `T${dec.findIndex(e => e.id === id) + 1}`
 const CARD_TOTAL = 110 + 1200 + 25000 // e01 + e06 + e09
 const JKO_TOTAL = 260 + 115 // e08 + e13
-const STORE_TOTAL = 85 + 95 + 115 // 全家 e05 + 7-11 e07 + 萊爾富 e13
+const STORE_TOTAL = 85 + 95 + 115 + 35 // 全家 e05、7-11 e07、全家 e13、萊爾富 e03
+const FAMILY_TOTAL = 85 + 115 // 全家 e05 + e13
 
 const route = extra => ({ action: 'structured_query', time: 'this_month', dateFrom: null, dateTo: null, filters: [], view: 'total', n: null, title: '本月消費', reason: '', ...extra })
 
@@ -174,9 +177,9 @@ test('「街口本月消費多少」→ 簡稱對齊選項「街口支付」並�
 
 test('「全家本月我消費多少」→ 消費地點的自由值也能篩選（AI 當成欄位或品項都查得到）', async () => {
   const asField = await run('全家本月我消費多少', [route({ filters: [{ type: 'field', field: '消費地點', value: '全家' }] })])
-  assert.equal(asField.total, 85)
+  assert.equal(asField.total, FAMILY_TOTAL)
   const asKeyword = await run('全家本月我消費多少', [route({ filters: [{ type: 'keyword', value: '全家', matchedItems: [] }] })])
-  assert.equal(asKeyword.total, 85, 'AI 把自由值當品項時，單選欄位值相同也要命中')
+  assert.equal(asKeyword.total, FAMILY_TOTAL, 'AI 把自由值當品項時，單選欄位值相同也要命中')
   // 問句沒出現的自由值視為 AI 編造，丟棄
   const r = normalizeRouterOutput({ filters: [{ type: 'field', field: '消費地點', value: '全聯' }] }, customCategories, [], FIELDS, '全家本月我消費多少')
   assert.deepEqual(r.filters, [])
@@ -209,6 +212,47 @@ test('「扣掉超商本月花多少」→ 集合也能排除', async () => {
   assert.equal(r.total, decTotal - STORE_TOTAL)
   const plain = applyPlaceGroups({ action: 'structured_query', filters: [{ type: 'keyword', value: '咖啡', matchedItems: [], negate: false }] }, '咖啡本月多少', FIELDS)
   assert.deepEqual(plain.filters.map(f => f.type), ['keyword'], '沒有上位詞時不動')
+})
+
+test('「本月超商咖啡消費」→ 咖啡 ∩ 超商（不是分成兩組各自加總）', async () => {
+  const r = await run('本月超商咖啡消費', [route({ filters: [{ type: 'keyword', value: '咖啡', matchedItems: ['星巴克拿鐵', '路易莎美式'] }] })])
+  assert.equal(r.queryType, 'total')
+  assert.deepEqual(r.items.map(i => i.id), ['e05'], '只有在全家買的路易莎美式；星巴克拿鐵沒有地點')
+  assert.equal(r.total, 85)
+})
+
+test('「本月街口全家消費」→ 支付方式 ∩ 消費地點', async () => {
+  const r = await run('本月街口全家消費', [route({ filters: [{ type: 'field', field: '支付方式', value: '街口' }, { type: 'field', field: '消費地點', value: '全家' }] })])
+  assert.equal(r.queryType, 'total')
+  assert.deepEqual(r.items.map(i => i.id), ['e13'])
+})
+
+test('交集只套用在屬性條件：「咖啡和餐飲各花多少（刷卡）」每組各自限縮，仍維持分組', () => {
+  const plan = routerToPlan({ ...route({ filters: [
+    { type: 'keyword', value: '咖啡', matchedItems: [], negate: false },
+    { type: 'category', value: '餐飲', matchedItems: [], negate: false },
+    { type: 'field', value: '刷卡', values: ['刷卡'], fieldId: 'f-pay', fieldType: 'select', matchedItems: [], negate: false },
+  ] }) }, getTwCalendar()).plan
+  assert.equal(plan.queryType, 'grouped')
+  assert.deepEqual(plan.queryItems.map(q => [q.type, q.value]), [['all', '咖啡（刷卡）'], ['all', '餐飲（刷卡）']])
+  const noAttr = routerToPlan({ ...route({ filters: [{ type: 'keyword', value: '咖啡', matchedItems: [], negate: false }, { type: 'category', value: '餐飲', matchedItems: [], negate: false }] }) }, getTwCalendar()).plan
+  assert.deepEqual(noAttr.queryItems.map(q => q.type), ['nameKeyword', 'category'], '沒有屬性條件時不變')
+})
+
+test('推理也套用交集：「這個月超商的咖啡有哪些不必要」只送超商的咖啡給 AI', async () => {
+  const r = await run('這個月超商的咖啡有哪些不必要', [
+    route({ action: 'reasoning_analysis', view: 'list', filters: [{ type: 'keyword', value: '咖啡', matchedItems: ['星巴克拿鐵', '路易莎美式'] }] }),
+    { mode: 'include', ids: ['T1'], reasons: { T1: '可自己泡' }, summary: '超商咖啡可以少買' },
+  ])
+  assert.equal(r.action, 'reasoning_analysis')
+  assert.deepEqual(r.items.map(i => i.id), ['e05'])
+  const prompt = mockOpenAI.requests[1].messages.map(m => m.content).join('\n')
+  assert.ok(prompt.includes('路易莎美式') && !prompt.includes('星巴克拿鐵'), '星巴克拿鐵不在超商，不可送給推理')
+})
+
+test('紀錄頁與查詢結果頁共用的第二行：類別 · 列表顯示中的單選值', () => {
+  assert.equal(recordSubtitle('飲料', { 'f-pay': '街口支付', 'f-place': '全家', 'f-note': '請同事' }, [F_NOTE, { ...F_PAY, is_visible: true }, F_PLACE]), '飲料 · 街口支付 · 全家')
+  assert.equal(recordSubtitle('飲料', { 'f-pay': '街口支付' }, FIELDS), '飲料', '支付方式列表隱藏')
 })
 
 let fail = 0

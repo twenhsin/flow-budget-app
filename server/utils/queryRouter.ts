@@ -320,7 +320,18 @@ export function routerToPlan(r: RouterOutput, cal: TwCalendar) {
         ? { type: 'set', value: f.value, terms: f.terms, fieldIds: f.fieldIds }
         : { type: 'nameKeyword', value: f.value, expandedKeywords: [...new Set([f.value, ...f.matchedItems])], ...(f.fieldIds && { fieldIds: f.fieldIds }) }
   // 正向篩選決定「看什麼」，反向篩選（negate）在所有計算前先移除
-  const queryItems: QueryFilter[] = r.filters.filter(f => !f.negate).map(toQuery)
+  // 屬性條件（自訂欄位、場所集合）是「在哪裡／怎麼付」，與主體條件（品項、類別）取交集：
+  // 「本月超商咖啡」＝咖啡 ∩ 超商；「本月街口全家」＝街口 ∩ 全家；「咖啡和餐飲各花多少」維持分組
+  const positive = r.filters.filter(f => !f.negate).map(toQuery)
+  const isAttr = (q: QueryFilter) => q.type === 'field' || q.type === 'set'
+  const attrs = positive.filter(isAttr)
+  const subjects = positive.filter(q => !isAttr(q))
+  const constrain = (q: QueryFilter): QueryFilter => ({ type: 'all', value: `${q.value}（${attrs.map(a => a.value).join('・')}）`, filters: [q, ...attrs] })
+  const queryItems: QueryFilter[] = !attrs.length
+    ? subjects
+    : subjects.length
+      ? subjects.map(constrain)
+      : attrs.length === 1 ? attrs : [{ type: 'all', value: attrs.map(a => a.value).join('・'), filters: attrs }]
   const excludeItems: QueryFilter[] = r.filters.filter(f => f.negate).map(toQuery)
 
   // 佔比與綜合分析需要篩選對象，缺少時退回總額

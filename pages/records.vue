@@ -48,7 +48,7 @@
             <div class="row-info">
               <span class="row-name">{{ record.name }}</span>
               <!-- 類別同行：列表顯示中的單選欄位值以 · 並排，過長截斷；文字欄位只在編輯面板顯示 -->
-              <span class="row-cat">{{ [record.category, ...listFieldValues(record.custom_data, customFields)].join(' · ') }}</span>
+              <span class="row-cat">{{ recordSubtitle(record.category, record.custom_data, customFields) }}</span>
             </div>
             <div class="row-trail">
               <span class="row-amount">-{{ record.amount }}</span>
@@ -133,7 +133,7 @@
 <script setup lang="ts">
 import { SlidersHorizontal } from 'lucide-vue-next'
 import type { BudgetRecord } from '~/types'
-import { listFieldValues } from '~/constants/customFields'
+import { recordSubtitle } from '~/constants/customFields'
 import { dateToCreatedAt, formatEntryDate, localDateKey } from '~/constants/entryDate'
 import { isComposingEnter } from '~/utils/keyboard'
 import { updateGuestExpense, deleteGuestExpense } from '~/composables/useGuestExpenses'

@@ -41,7 +41,8 @@ const CUSTOM = {
   e05: { 'f-note': '自己喝', 'f-place': '全家', 'f-pay': '悠遊卡' },
   e07: { 'f-place': '7-11' },
   e08: { 'f-pay': '街口支付' },
-  e13: { 'f-place': '萊爾富', 'f-pay': '街口支付' },
+  e13: { 'f-place': '全家', 'f-pay': '街口支付' },
+  e03: { 'f-place': '萊爾富' },
   e06: { 'f-pay': '刷卡', 'f-note': '請客戶' },
   e09: { 'f-pay': '刷卡' },
   e14: { 'f-pay': 'Line Pay' },
@@ -54,7 +55,7 @@ const DEC = inRange('2026-12-01', '2026-12-27')
 const NOV = inRange('2026-11-01', '2026-12-01')
 const sumIds = ids => ids.reduce((s, id) => s + byId[id].amount, 0)
 const CARD_DEC = ['e01', 'e06', 'e09']
-const STORE_DEC = ['e05', 'e07', 'e13'] // 全家、7-11、萊爾富
+const STORE_DEC = ['e05', 'e07', 'e13', 'e03'] // 全家、7-11、全家、萊爾富
 
 // 固定／日常支出：任何「額外」「不必要」「非固定」判斷都不應挑到
 const REGULAR_DEC = ['e15', 'e12', 'e01', 'e13', 'e03', 'e02'] // 房租、電信費、池上便當×2、捷運、星巴克拿鐵
@@ -76,9 +77,12 @@ const CASES = [
   { q: '扣掉刷卡本月花多少', fieldTotal: sumIds(DEC) - sumIds(CARD_DEC), note: `已排除刷卡（3 筆，$${sumIds(CARD_DEC).toLocaleString('en-US')}）` },
   // 自由值、多值聯集、場所集合：完整 handler 端到端加總
   { q: '街口本月消費多少', fieldTotal: sumIds(['e08', 'e13']) },
-  { q: '全家本月我消費多少', fieldTotal: sumIds(['e05']) },
+  { q: '全家本月我消費多少', fieldTotal: sumIds(['e05', 'e13']) },
   { q: '超商我本月消費多少', fieldTotal: sumIds(STORE_DEC) },
   { q: '本月信用卡與悠遊卡消費多少', fieldTotal: sumIds([...CARD_DEC, 'e05']) },
+  // 複合條件取交集：屬性（地點、支付方式）∩ 品項
+  { q: '本月超商咖啡消費', fieldTotal: sumIds(['e05']) },
+  { q: '本月街口全家消費', fieldTotal: sumIds(['e13']) },
   // 推理也套用集合篩選：只能從超商的消費裡挑
   { q: '這個月超商的消費有哪些是不必要的', mode: 'include', period: DEC, onlyIds: STORE_DEC },
 ]

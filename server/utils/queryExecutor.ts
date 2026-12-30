@@ -18,7 +18,7 @@ export interface ExpenseRow {
 }
 
 export interface QueryFilter {
-  type: string // 'category' | 'nameKeyword' | 'field' | 'set'
+  type: string // 'category' | 'nameKeyword' | 'field' | 'set' | 'all'
   /** 顯示用（標題、分組、排除說明）；多值時為「刷卡、悠遊卡」 */
   value: string
   expandedKeywords?: string[]
@@ -34,6 +34,8 @@ export interface QueryFilter {
    * type=nameKeyword：現存單選欄位，欄位值與關鍵字相同也算命中（AI 把自由值「全家」當成品項時的保險）
    */
   fieldIds?: string[]
+  /** type=all：每個子條件都要符合（交集，「超商的咖啡」） */
+  filters?: QueryFilter[]
 }
 
 export interface QueryPlan {
@@ -127,10 +129,12 @@ export const containsTerm = (text: string, term: string) => ASCII_RE.test(term)
  * - category：精準比對
  * - field：單選＝與任一值相同（忽略大小寫與空白、接受常用簡稱，含選項外的自由值）；文字＝包含任一值
  * - set：品項名稱或地點類欄位值包含任一集合成員（「超商」→ 7-11、全家…）
+ * - all：所有子條件都符合（交集）
  * - 其餘（品項關鍵字）：品項名稱包含任一關鍵字，或任一現存單選欄位的值與關鍵字相同
  * 沒有值或只有已刪除欄位的舊值一律不命中（欄位 id 只來自現存欄位，決策 C）
  */
-export const matchesFilter = (r: ExpenseRow, q: QueryFilter) => {
+export const matchesFilter = (r: ExpenseRow, q: QueryFilter): boolean => {
+  if (q.type === 'all') return (q.filters ?? []).every(f => matchesFilter(r, f))
   if (q.type === 'category') return r.category === q.value
   if (q.type === 'field') {
     const v = q.fieldId ? fieldValue(r, q.fieldId) : null

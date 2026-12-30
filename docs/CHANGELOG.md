@@ -2,6 +2,20 @@
 
 ## 2026-12-30
 
+### 查詢結果頁明細顯示欄位值、複合條件取交集
+- **查詢結果頁**（`query-result.vue`）：原本明細第二行只印類別，也沒載入欄位定義。現在載入該帳號欄位，6 個明細版型的第二行都改用與紀錄頁共用的 `recordSubtitle()`（`constants/customFields.ts`）：類別 · 列表顯示中的單選欄位值；`.item-cat` 單行截斷，右側日期與金額不動
+- **複合條件**（`queryRouter.ts` `routerToPlan()`、`queryExecutor.ts` 新增 `all` 篩選）：
+  - 修正前「本月超商咖啡消費」會拆成「超商」「咖啡」兩組各自加總
+  - 屬性條件（自訂欄位、場所集合）與主體條件（品項、類別）取交集：超商咖啡＝咖啡 ∩ 超商、街口全家＝街口支付 ∩ 全家
+  - 多個主體條件（咖啡和餐飲各花多少）維持分組，每組各自套用屬性條件；推理模式送給 AI 的明細也只含交集內的紀錄
+- **文件**：`capability-driven-schema.md` 第五章註明紀錄頁與查詢結果頁共用同一套外顯規則；`query-action-library.md`、`design-system.md` 同步
+- **測試**：
+  - `query-fields.test` 新增 5 項，共 19/19（超商咖啡、街口全家、分組不受影響、推理交集、共用第二行）
+  - `query-router.eval` 新增 2 題（34/34）、`query-reasoning.eval` 新增 2 題端到端加總（17/17）
+  - 測試帳本調整：池上便當（e13）地點改為全家，新增捷運（e03）在萊爾富，相關預期金額同步更新
+  - `custom-fields.test` 34/34、`parse-entry.test` 20/20、`query-reasoning.test` 26/26、等價比對 0 不一致
+- **檢查**：寫死值掃描違規數不變；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤
+
 ### 查帳支援欄位自由值、多值聯集與「超商」集合
 - **自由值**（`queryRouter.ts` `normalizeRouterOutput()` 新增 `question` 參數）：單選欄位的查詢值命中選項或簡稱時用選項原文，否則只要該詞出現在問句就保留（「全家本月我消費多少」）；問句沒有的詞丟棄
 - **保險**：AI 把「全家」當成品項關鍵字時，關鍵字篩選附上現存單選欄位，欄位值相同也算命中

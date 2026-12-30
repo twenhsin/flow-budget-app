@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 查帳意圖路由 Eval（會呼叫 OpenAI，約 32 次 gpt-4o 請求）
+ * 查帳意圖路由 Eval（會呼叫 OpenAI，約 34 次 gpt-4o 請求）
  * 直接測試正式程式碼 server/utils/queryRouter.ts 的 routeQuery()＋routerToPlan()，
  * 涵蓋舊版 12 種版型、新版推理／反問／超出範圍，以及否定詞排除（撇除舒壓…）。
  *
@@ -44,7 +44,7 @@ const customFields = [
   { id: 'f-place', name: '消費地點', field_type: 'select', options: ['momo', '蝦皮', '菜市場'], is_visible: true, sort_order: 2 },
 ]
 
-// ─── 32 題 ───────────────────────────────────────────────────────────────────
+// ─── 34 題 ───────────────────────────────────────────────────────────────────
 // 欄位皆為「必須符合」；陣列代表可接受值之一。filters 為子集比對（matched：matchedItems 必須包含）
 const S = 'structured_query'
 const CASES = [
@@ -98,6 +98,21 @@ const CASES = [
       const f = r.filters.filter(x => x.type === 'field' && x.fieldId === 'f-pay')
       if (f.length !== 1 || !['刷卡', '悠遊卡'].every(v => f[0].values.includes(v))) return [`應為一個支付方式多值篩選 [刷卡, 悠遊卡]，實得 ${JSON.stringify(r.filters)}`]
       return d.plan.queryType === 'grouped' ? ['不應拆成分組'] : []
+    },
+  },
+  // 複合條件：屬性與品項取交集，只有一個查詢項目（不是分組）
+  {
+    q: '本月超商咖啡消費', action: S, time: 'this_month',
+    extra: (r, d) => d.plan.queryItems.length === 1 && d.plan.queryItems[0].type === 'all' && d.plan.queryItems[0].filters.some(f => f.type === 'set') && d.plan.queryItems[0].filters.some(f => f.type === 'nameKeyword') ? [] : [`應為「咖啡 ∩ 超商」單一交集，實得 ${JSON.stringify(d.plan.queryItems)}`],
+  },
+  {
+    q: '本月街口全家消費', action: S, time: 'this_month',
+    extra: (r, d) => {
+      const items = d.plan.queryItems
+      const flat = items.length === 1 && items[0].type === 'all' ? items[0].filters : []
+      const pay = flat.find(f => f.fieldId === 'f-pay')
+      const ok = pay?.values.includes('街口支付') && flat.some(f => (f.fieldId === 'f-place' && f.values.includes('全家')) || (f.type === 'nameKeyword' && f.value === '全家'))
+      return ok ? [] : [`應為「街口支付 ∩ 全家」單一交集，實得 ${JSON.stringify(items)}`]
     },
   },
 ]
