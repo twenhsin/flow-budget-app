@@ -32,7 +32,7 @@
   - `mock-db.mjs` 新增 `mockOpenAI.error()`，用來模擬 API 錯誤
   - `parse-entry.eval` 新增 3 題（沙士街口、可樂街口、牛肉麵LinePay），**真實 GPT 尚未執行（OpenAI 額度用完）**。在降級模式下跑全部 23 題：13 題通過，新增的 3 題都通過；失敗的 10 題需要 AI 萃取文字欄位
 - **檢查**：寫死值掃描違規數不變；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤
-- **待辦**：OpenAI 加值後重跑 `parse-entry.eval`、`query-router.eval`、`query-reasoning.eval`、`field-command.eval`
+- **已完成（2026-12-30）**：OpenAI 加值後重跑四套真實 GPT Eval，共 72/72 通過：`parse-entry.eval` 23/23（連續兩輪，含沙士街口49、可樂街口49、牛肉麵LinePay180）、`query-router.eval` 28/28、`query-reasoning.eval` 10/10、`field-command.eval` 11/11
 
 ## 2026-12-29
 
