@@ -1,4 +1,5 @@
 import { fmtDate, TW_MS } from './queryDates'
+import { matchOption } from '../../constants/customFields'
 
 /**
  * 查帳計算引擎（Skills/product/query-action-library.md「計算交給程式」）
@@ -17,12 +18,22 @@ export interface ExpenseRow {
 }
 
 export interface QueryFilter {
-  type: string // 'category' | 'nameKeyword' | 'field'
+  type: string // 'category' | 'nameKeyword' | 'field' | 'set'
+  /** 顯示用（標題、分組、排除說明）；多值時為「刷卡、悠遊卡」 */
   value: string
   expandedKeywords?: string[]
   /** type=field：欄位 id 與比對方式（單選精準、文字包含） */
   fieldId?: string
   fieldType?: 'text' | 'select'
+  /** type=field：同欄位多值聯集（符合任一即可）；未提供時用 value */
+  values?: string[]
+  /** type=set：集合成員（「超商」→ 7-11、全家…），比對品項名稱與 fieldIds 欄位值 */
+  terms?: string[]
+  /**
+   * type=set：要一起比對的欄位（地點類）
+   * type=nameKeyword：現存單選欄位，欄位值與關鍵字相同也算命中（AI 把自由值「全家」當成品項時的保險）
+   */
+  fieldIds?: string[]
 }
 
 export interface QueryPlan {
@@ -99,16 +110,45 @@ const sumAmount = (arr: { amount: number }[]) => arr.reduce((s, r) => s + r.amou
 const keywordsOf = (q: QueryFilter) =>
   Array.isArray(q.expandedKeywords) && q.expandedKeywords.length > 0 ? q.expandedKeywords : [q.value]
 
-/** category 精準比對；field 依自訂欄位值比對（單選精準、文字包含）；其餘以品項名稱包含任一關鍵字（不分大小寫）比對 */
+const fieldValue = (r: ExpenseRow, id: string) => {
+  const v = r.custom_data?.[id]
+  return typeof v === 'string' && v.trim() ? v : null
+}
+
+// 英數詞要整詞比對（「OK」不可命中「Book」），中文詞用包含
+const ASCII_RE = /^[\x20-\x7e]+$/
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export const containsTerm = (text: string, term: string) => ASCII_RE.test(term)
+  ? new RegExp(`(?<![a-z0-9])${escapeRe(term)}(?![a-z0-9])`, 'i').test(text)
+  : text.includes(term)
+
+/**
+ * 篩選比對
+ * - category：精準比對
+ * - field：單選＝與任一值相同（忽略大小寫與空白、接受常用簡稱，含選項外的自由值）；文字＝包含任一值
+ * - set：品項名稱或地點類欄位值包含任一集合成員（「超商」→ 7-11、全家…）
+ * - 其餘（品項關鍵字）：品項名稱包含任一關鍵字，或任一現存單選欄位的值與關鍵字相同
+ * 沒有值或只有已刪除欄位的舊值一律不命中（欄位 id 只來自現存欄位，決策 C）
+ */
 export const matchesFilter = (r: ExpenseRow, q: QueryFilter) => {
   if (q.type === 'category') return r.category === q.value
   if (q.type === 'field') {
-    const v = q.fieldId ? r.custom_data?.[q.fieldId] : undefined
-    if (typeof v !== 'string' || !v) return false
-    return q.fieldType === 'select' ? v === q.value : v.toLowerCase().includes(q.value.toLowerCase())
+    const v = q.fieldId ? fieldValue(r, q.fieldId) : null
+    if (!v) return false
+    const values = q.values?.length ? q.values : [q.value]
+    return q.fieldType === 'select' ? !!matchOption(v, values) : values.some(x => v.toLowerCase().includes(x.toLowerCase()))
+  }
+  if (q.type === 'set') {
+    const texts = [r.name, ...(q.fieldIds ?? []).map(id => fieldValue(r, id)).filter((v): v is string => !!v)]
+    return texts.some(t => (q.terms ?? [q.value]).some(term => containsTerm(t, term)))
   }
   const name = r.name.toLowerCase()
-  return keywordsOf(q).some(kw => name.includes(kw.toLowerCase()))
+  const keywords = keywordsOf(q)
+  return keywords.some(kw => name.includes(kw.toLowerCase()))
+    || (q.fieldIds ?? []).some((id) => {
+      const v = fieldValue(r, id)
+      return !!v && !!matchOption(v, keywords)
+    })
 }
 
 const pct = (part: number, whole: number) => whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0

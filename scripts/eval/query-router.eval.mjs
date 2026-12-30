@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 查帳意圖路由 Eval（會呼叫 OpenAI，約 24 次 gpt-4o 請求）
+ * 查帳意圖路由 Eval（會呼叫 OpenAI，約 32 次 gpt-4o 請求）
  * 直接測試正式程式碼 server/utils/queryRouter.ts 的 routeQuery()＋routerToPlan()，
  * 涵蓋舊版 12 種版型、新版推理／反問／超出範圍，以及否定詞排除（撇除舒壓…）。
  *
@@ -39,10 +39,12 @@ const frequentItems = getGuestFrequentItems(guestExpenses)
 // 所有題目都帶入自訂欄位（支付方式為列表隱藏，仍須可查，決策 B），同時驗證欄位注入不影響既有判斷
 const customFields = [
   { id: 'f-note', name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 0 },
-  { id: 'f-pay', name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay'], is_visible: false, sort_order: 1 },
+  { id: 'f-pay', name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay', '街口支付'], is_visible: false, sort_order: 1 },
+  // 常用選項＋自由輸入：全家、7-11 等不在選項中
+  { id: 'f-place', name: '消費地點', field_type: 'select', options: ['momo', '蝦皮', '菜市場'], is_visible: true, sort_order: 2 },
 ]
 
-// ─── 28 題 ───────────────────────────────────────────────────────────────────
+// ─── 32 題 ───────────────────────────────────────────────────────────────────
 // 欄位皆為「必須符合」；陣列代表可接受值之一。filters 為子集比對（matched：matchedItems 必須包含）
 const S = 'structured_query'
 const CASES = [
@@ -79,6 +81,25 @@ const CASES = [
   { q: '扣掉刷卡本月花多少', action: S, view: ['total', 'list'], time: 'this_month', filters: [{ type: 'field', value: '刷卡', negate: true }], noPositive: true },
   { q: '上個月用 line pay 付了多少', action: S, view: ['total', 'list'], time: 'last_month', filters: [{ type: 'field', value: 'Line Pay' }] },
   { q: '哪些是我請客的消費', action: 'reasoning_analysis' },
+  // 自由值、多值聯集、場所集合（extra：自訂檢查）
+  { q: '街口本月消費多少', action: S, view: ['total', 'list'], time: 'this_month', filters: [{ type: 'field', value: '街口支付' }] },
+  {
+    q: '全家本月我消費多少', action: S, view: ['total', 'list'], time: 'this_month',
+    // 欄位篩選（消費地點＝全家）或品項關鍵字（附單選欄位比對）都查得到
+    extra: r => r.filters.some(f => (f.type === 'field' && f.fieldId === 'f-place' && f.values.includes('全家')) || (f.type === 'keyword' && f.value === '全家' && f.fieldIds?.includes('f-place'))) ? [] : [`全家應為消費地點欄位或附欄位比對的關鍵字，實得 ${JSON.stringify(r.filters)}`],
+  },
+  {
+    q: '超商我本月消費多少', action: S, view: ['total', 'list'], time: 'this_month',
+    extra: r => r.filters.length === 1 && r.filters[0].type === 'set' && r.filters[0].terms.includes('全家') && r.filters[0].fieldIds.includes('f-place') ? [] : [`應只有一個超商集合篩選，實得 ${JSON.stringify(r.filters)}`],
+  },
+  {
+    q: '本月信用卡與悠遊卡消費多少', action: S, view: ['total', 'list'], time: 'this_month',
+    extra: (r, d) => {
+      const f = r.filters.filter(x => x.type === 'field' && x.fieldId === 'f-pay')
+      if (f.length !== 1 || !['刷卡', '悠遊卡'].every(v => f[0].values.includes(v))) return [`應為一個支付方式多值篩選 [刷卡, 悠遊卡]，實得 ${JSON.stringify(r.filters)}`]
+      return d.plan.queryType === 'grouped' ? ['不應拆成分組'] : []
+    },
+  },
 ]
 
 const oneOf = (v, exp) => (Array.isArray(exp) ? exp : [exp]).includes(v)
@@ -103,6 +124,7 @@ function check(c, r, derived) {
   }
   if (c.noPositive && derived.plan.queryItems.length) errs.push(`不應有正向篩選，實得 ${JSON.stringify(derived.plan.queryItems.map(q => q.value))}`)
   if (c.clarificationMin && (r.clarification?.options?.length ?? 0) < c.clarificationMin) errs.push(`clarification 選項不足 ${c.clarificationMin} 個`)
+  if (c.extra) errs.push(...c.extra(r, derived))
   return errs
 }
 

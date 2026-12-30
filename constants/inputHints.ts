@@ -1,4 +1,4 @@
-import { MAX_CUSTOM_FIELDS, type CustomField } from './customFields'
+import { isLocationField, MAX_CUSTOM_FIELDS, type CustomField } from './customFields'
 import type { HomeTab } from '../types'
 
 /**
@@ -18,15 +18,13 @@ const QUERY_BASE = [
   '試試：上週餐飲的總花費',
 ]
 
-const LOCATION_NAME_RE = /地點|店家|店名|地方|通路|商店|門市/
-
 // 能力引導句建議的欄位名稱：挑使用者還沒有的
 const SUGGESTED_FIELDS = ['消費地點', '支付方式', '備註']
 
 /** 單一自訂欄位的記帳示範句 */
 function fieldRecordHint(f: CustomField): string {
   if (f.field_type === 'select') return f.options.length ? `試試：沙士 49 ${f.options[0]}` : ''
-  return LOCATION_NAME_RE.test(f.name) ? '試試：咖啡 85 便利商店' : '試試：午餐 150 客戶聚餐'
+  return isLocationField(f) ? '試試：咖啡 85 便利商店' : '試試：午餐 150 客戶聚餐'
 }
 
 export function buildInputHints(tab: HomeTab, fields: CustomField[]): string[] {

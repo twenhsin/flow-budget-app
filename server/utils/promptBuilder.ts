@@ -253,11 +253,13 @@ export function buildQueryRouterPrompt(opts: {
     ? `
 
 [使用者自訂欄位]（每筆消費的附加屬性）
-${customFields.map(f => f.field_type === 'select' ? `- ${f.name}（單選：${f.options.join('、')}）` : `- ${f.name}（文字）`).join('\n')}`
+${customFields.map(f => f.field_type === 'select' ? `- ${f.name}（單選，常用選項：${f.options.join('、')}，也可能是其他自由輸入的值）` : `- ${f.name}（文字）`).join('\n')}`
     : ''
   const fieldFilterRule = customFields.length
     ? `
-- 提到單選欄位的選項（例如「刷卡」「現金」）：{"type":"field","field":"欄位名稱","value":"選項"}（排除時加 "negate":true），不要當成品項 keyword
+- 提到單選欄位的值（常用選項如「刷卡」，或不在選項中、但明顯屬於該欄位的詞，例如地點「全家」、支付方式「悠遊卡」）：{"type":"field","field":"欄位名稱","value":"原文寫法"}（排除時加 "negate":true），不要當成品項 keyword
+- 同一個欄位問了兩個以上的值（「信用卡與悠遊卡」「全家或萊爾富」）：只輸出一個 filter，用 values 陣列：{"type":"field","field":"欄位名稱","values":["信用卡","悠遊卡"]}，系統會加總符合任一值的消費
+- 「超商」「便利商店」等統稱由系統自動展開成各家店名，照原文輸出 {"type":"keyword","value":"超商"} 即可
 - 使用者明確指定文字欄位要包含的字（例如「備註有寫請同事的」）：{"type":"field","field":"欄位名稱","value":"要包含的字"}；若需要理解文字意思才能判斷（例如「哪些是我請客的」「跟朋友出去的花費」），改用 reasoning_analysis，推理時看得到每筆的欄位內容`
     : ''
 

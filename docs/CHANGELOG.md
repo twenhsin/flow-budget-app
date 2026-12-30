@@ -2,6 +2,19 @@
 
 ## 2026-12-30
 
+### 查帳支援欄位自由值、多值聯集與「超商」集合
+- **自由值**（`queryRouter.ts` `normalizeRouterOutput()` 新增 `question` 參數）：單選欄位的查詢值命中選項或簡稱時用選項原文，否則只要該詞出現在問句就保留（「全家本月我消費多少」）；問句沒有的詞丟棄
+- **保險**：AI 把「全家」當成品項關鍵字時，關鍵字篩選附上現存單選欄位，欄位值相同也算命中
+- **多值聯集**：同欄位條件合併為 `values`（「本月信用卡與悠遊卡消費多少」→ 刷卡、悠遊卡），加總符合任一值的消費，不拆分組；prompt 教 AI 用 `values` 陣列
+- **場所集合**（新增 `applyPlaceGroups()`、`PLACE_GROUPS`）：「超商／便利商店／便利店」展開為 7-11、7-ELEVEN、統一超商、全家、萊爾富、OK、OK超商等，比對品項名稱與地點類欄位；英數成員整詞比對；「扣掉超商」可排除
+- **執行器**（`queryExecutor.ts` `matchesFilter()`）：單選改為與任一值比對（忽略大小寫、接受簡稱）；新增 `set` 篩選與 `containsTerm()`
+- **共用**：`isLocationField()` 移到 `constants/customFields.ts`，首頁輪播與查帳共用
+- **測試**：
+  - `query-fields.test` 新增 5 項，共 14/14（街口、全家兩種路由、信用卡與悠遊卡兩種寫法、超商三種路由與整詞比對、扣掉超商）；1 項舊測試改為同欄位合併的新規格
+  - `query-router.eval` 新增 4 題（32/32）、`query-reasoning.eval` 新增 4 題端到端加總＋1 題集合範圍內推理（15/15），真實 GPT 各連續兩輪
+  - `custom-fields.test` 34/34、`parse-entry.test` 20/20、`query-reasoning.test` 26/26、等價比對 0 不一致
+- **檢查**：寫死值掃描違規數不變；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤
+
 ### 單選欄位改為「常用選項＋自由輸入」、列表顯示問題排查
 - **「咖啡45街口」編輯面板有值、列表只顯示「飲料」的排查**：
   - 列表與編輯面板讀同一筆 `custom_data`、同一份欄位定義；兩者唯一差別是列表多檢查「列表顯示」（`is_visible`）。編輯面板能高亮「街口」代表值與欄位 id 都正確，列表沒顯示只可能是該欄位的 `is_visible` 為 false

@@ -121,6 +121,10 @@ export function detectFieldIntent(text: string): string | null {
   return m ? m[1] : null
 }
 
+/** 地點類欄位（消費地點、店家、通路…）：首頁示範句與查帳的「超商」集合展開會用到 */
+const LOCATION_NAME_RE = /地點|店家|店名|地方|通路|商店|門市/
+export const isLocationField = (f: Pick<CustomField, 'name'>) => LOCATION_NAME_RE.test(f.name)
+
 /**
  * 紀錄列表類別同行要顯示的欄位值（決策 B／C）
  * 只顯示「列表顯示」開啟的現存單選欄位，依欄位順序；超過 FIELD_INLINE_MAX 字截斷
