@@ -145,7 +145,7 @@
     </div>
 
     <!-- Record success toast -->
-    <div v-if="showRecordToast" class="record-success-toast">已成功記錄</div>
+    <div v-if="showRecordToast" class="record-success-toast">{{ recordToastMsg }}</div>
 
     <!-- Parse error toast -->
     <div v-if="parseError" class="parse-error-toast">{{ parseError }}</div>
@@ -157,6 +157,7 @@
 import { SlidersHorizontal, StickyNote } from 'lucide-vue-next'
 import type { BudgetRecord } from '~/types'
 import { splitFieldDisplay } from '~/constants/customFields'
+import { dateToCreatedAt, formatEntryDate, localDateKey } from '~/constants/entryDate'
 import { isComposingEnter } from '~/utils/keyboard'
 import { updateGuestExpense, deleteGuestExpense } from '~/composables/useGuestExpenses'
 
@@ -170,6 +171,8 @@ const quotaModalReason = ref<'quota' | 'expired' | null>(null)
 const quotaRemaining = ref<number | null>(null)
 const hasNotification = useState('hasNotification', () => false)
 const showRecordToast = ref(false)
+// 補記到其他日期時，提示存到哪一天（跨月時新紀錄不會出現在目前月份）
+const recordToastMsg = ref('已成功記錄')
 const newItemIds = ref<string[]>([])
 
 const triggerSuccess = (ids: string[]) => {
@@ -227,7 +230,8 @@ interface DateGroup {
 const dateGroups = computed<DateGroup[]>(() => {
   const groups: Record<string, BudgetRecord[]> = {}
   for (const r of allRecords.value) {
-    const d = r.created_at ? r.created_at.slice(0, 10) : 'unknown'
+    // 依裝置本地日期分組（created_at 為 UTC，直接切字串會把清晨 8 點前的消費分到前一天）
+    const d = r.created_at ? localDateKey(r.created_at) : 'unknown'
     if (!groups[d]) groups[d] = []
     groups[d].push(r)
   }
@@ -243,10 +247,9 @@ const dateGroups = computed<DateGroup[]>(() => {
 
 const fetchRecords = async () => {
   isLoading.value = true
-  const from = `${year.value}-${String(month.value).padStart(2, '0')}-01`
-  const toMonth = month.value === 12 ? 1 : month.value + 1
-  const toYear = month.value === 12 ? year.value + 1 : year.value
-  const to = `${toYear}-${String(toMonth).padStart(2, '0')}-01`
+  // 月份邊界用本地時間的月初換成 ISO，與日期分組一致
+  const from = new Date(year.value, month.value - 1, 1).toISOString()
+  const to = new Date(year.value, month.value, 1).toISOString()
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let q = (supabase as any)
@@ -316,8 +319,12 @@ const saveEdit = async (record: BudgetRecord) => {
   if (!record.id) return
   editVisible.value = false
   isSaving.value = true
+  // 改了日期：created_at 換成新的那天，時分秒沿用原本的時間（同一天內的先後順序不變）
+  const original = editingRecord.value?.created_at
+  const dateChanged = !!record.date && !!original && record.date !== localDateKey(original)
+  const created_at = dateChanged ? dateToCreatedAt(record.date!, new Date(original!)) : undefined
   if (!user.value) {
-    updateGuestExpense(record.id, { name: record.name, amount: record.amount, category: record.category })
+    updateGuestExpense(record.id, { name: record.name, amount: record.amount, category: record.category, ...(created_at && { created_at }) })
   }
   else {
     // 存檔後改了類別 → 記為使用者修正（只改品項或金額不算）
@@ -328,6 +335,7 @@ const saveEdit = async (record: BudgetRecord) => {
       amount: record.amount,
       category: record.category,
       custom_data: record.custom_data ?? {},
+      ...(created_at && { created_at }),
       ...(categoryChanged && { is_user_corrected: true, corrected_at: new Date().toISOString() }),
     }).eq('id', record.id)
   }
@@ -358,6 +366,9 @@ const parseError = ref('')
 const saveNewRecord = async (input: BudgetRecord | BudgetRecord[]): Promise<string[]> => {
   const records = Array.isArray(input) ? input : [input]
   isSaving.value = true
+  const todayKey = localDateKey()
+  const pastDate = records.find(r => r.date && r.date !== todayKey)?.date
+  recordToastMsg.value = pastDate ? `已記錄到 ${formatEntryDate(pastDate, todayKey)}` : '已成功記錄'
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data } = await (supabase as any).from('expenses').insert(records.map(record => ({
     name: record.name,
@@ -367,6 +378,8 @@ const saveNewRecord = async (input: BudgetRecord | BudgetRecord[]): Promise<stri
     user_id: user.value?.id ?? null,
     ai_category: record.aiCategory ?? null,
     custom_data: record.custom_data ?? {},
+    // 補記（「昨日咖啡100」）：存成該天，時間沿用現在
+    ...(record.date && record.date !== todayKey && { created_at: dateToCreatedAt(record.date) }),
   }))).select('id')
   isSaving.value = false
   await fetchRecords()

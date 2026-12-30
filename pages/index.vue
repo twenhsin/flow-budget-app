@@ -22,16 +22,26 @@
 
       <div v-if="showSuccessToast" class="record-success-toast">{{ successToastMsg }}</div>
       <div class="input-bar">
-        <input
-          ref="textInput"
-          v-model="inputValue"
-          type="text"
-          maxlength="200"
-          :placeholder="isQuerying ? 'AI 分析中...' : currentPlaceholder"
-          :disabled="isQuerying"
-          enterkeyhint="done"
-          @keydown.enter="!isComposingEnter($event) && handleSubmit()"
-        >
+        <!-- 輪播提示用疊在輸入框上的文字（原生 placeholder 無法淡入淡出）；有字或組字中就隱藏 -->
+        <div class="input-field">
+          <input
+            ref="textInput"
+            v-model="inputValue"
+            type="text"
+            maxlength="200"
+            :aria-label="hintText"
+            :disabled="isQuerying"
+            enterkeyhint="done"
+            @focus="isFocused = true"
+            @blur="isFocused = false"
+            @compositionstart="isComposing = true"
+            @compositionend="isComposing = false"
+            @keydown.enter="!isComposingEnter($event) && handleSubmit()"
+          >
+          <Transition name="hint-fade" mode="out-in">
+            <span v-if="showHint" :key="hintText" class="input-hint" aria-hidden="true">{{ hintText }}</span>
+          </Transition>
+        </div>
         <button class="add-btn" :disabled="!inputValue.trim() || isQuerying" @click="handleSubmit">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
             <line x1="12" y1="5" x2="12" y2="19" />
@@ -79,6 +89,7 @@ import { getGuestExpenses } from '~/composables/useGuestExpenses'
 import { getGuestCustomFields } from '~/composables/useCustomFields'
 import { isComposingEnter } from '~/utils/keyboard'
 import { checkFieldDraft, detectFieldCommand, detectFieldIntent, isIncomeLike, type FieldCommandResult } from '~/constants/customFields'
+import { buildInputHints } from '~/constants/inputHints'
 
 definePageMeta({ layout: 'default' })
 
@@ -96,6 +107,7 @@ const refreshRemaining = async () => {
 }
 
 onMounted(async () => {
+  loadCustomFields()
   await refreshRemaining()
   const savedCount = useState<number>('savedCount', () => 0)
   if (savedCount.value > 0) {
@@ -120,13 +132,7 @@ const headlines: Record<HomeTab, string> = {
   query: '輸入條件，<br>算出你想知道<br>的每一個數字',
 }
 
-const placeholders: Record<HomeTab, string> = {
-  record: '輸入你的消費',
-  query: '輸入查詢條件',
-}
-
 const currentHeadline = computed(() => headlines[activeTab.value])
-const currentPlaceholder = computed(() => placeholders[activeTab.value])
 
 // Input
 const textInput = ref<HTMLInputElement | null>(null)
@@ -135,6 +141,31 @@ const isQuerying = ref(false)
 const queryError = ref('')
 const showSuccessToast = ref(false)
 const successToastMsg = ref('')
+
+// 輸入框輪播提示：依 Tab 與現存自訂欄位組裝（欄位增刪後 computed 自動更新）
+const HINT_INTERVAL_MS = 3500
+const isFocused = ref(false)
+const isComposing = ref(false)
+const hintIndex = ref(0)
+const inputHints = computed(() => buildInputHints(activeTab.value, customFields.value))
+const hintText = computed(() => isQuerying.value ? 'AI 分析中...' : inputHints.value[hintIndex.value % inputHints.value.length])
+const showHint = computed(() => !inputValue.value && !isComposing.value)
+// 聚焦、已有文字、組字中或查詢中都停止輪播，避免干擾打字與輸入法
+const hintPaused = computed(() => isFocused.value || inputValue.value.trim().length > 0 || isComposing.value || isQuerying.value)
+let hintTimer: ReturnType<typeof setInterval> | undefined
+
+const restartHintRotation = () => {
+  clearInterval(hintTimer)
+  hintTimer = undefined
+  if (hintPaused.value) return
+  hintTimer = setInterval(() => { hintIndex.value = (hintIndex.value + 1) % inputHints.value.length }, HINT_INTERVAL_MS)
+}
+
+// 切換 Tab 從第一句開始
+watch(activeTab, () => { hintIndex.value = 0 })
+watch([hintPaused, activeTab], restartHintRotation)
+onMounted(restartHintRotation)
+onUnmounted(() => clearInterval(hintTimer))
 
 const showToast = (msg: string) => {
   successToastMsg.value = msg
@@ -394,9 +425,20 @@ const goCamera = () => {
   overflow: hidden;
 }
 
+.input-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+
 .input-bar input {
   flex: 1;
   min-width: 0;
+  width: 100%;
+  height: 100%;
   border: none;
   background: transparent;
   font-family: 'Noto Sans TC', sans-serif;
@@ -406,8 +448,39 @@ const goCamera = () => {
   outline: none;
 }
 
-.input-bar input::placeholder {
+/* 375px 寬一行約 13 字，長句最多換成兩行 */
+.input-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  pointer-events: none;
+  font-size: var(--size-body);
+  font-weight: 300;
+  line-height: 1.3;
   color: var(--text-soft);
+}
+
+.hint-fade-enter-active,
+.hint-fade-leave-active {
+  transition: opacity var(--duration-slow) ease;
+}
+
+.hint-fade-enter-from,
+.hint-fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hint-fade-enter-active,
+  .hint-fade-leave-active {
+    transition: none;
+  }
 }
 
 /* + submit button */

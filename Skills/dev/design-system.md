@@ -83,6 +83,11 @@
    - 刪除欄位的二次確認在彈窗內展開（不用 `window.confirm`），刪除鈕 `var(--destructive)`。
    - 首頁模糊意圖提問（`pages/index.vue` `.intent-card`）：遮罩 `var(--overlay)`、卡片 `var(--surface-solid)`＋`var(--radius-lg)`、問句 `var(--size-body)`；左鈕「重新輸入消費」為 accent 外框 pill，右鈕「前往新增欄位」為 accent 實心 pill。
 
+6. **輸入提示與日期**：
+   - 首頁輪播提示（`pages/index.vue` `.input-hint`）：疊在輸入框上的文字（原生 placeholder 無法淡入淡出），`var(--size-body)`、`var(--text-soft)`、字重 300、行高 1.3，最多兩行（375px 一行約 13 字）。每 3.5 秒切換，`opacity var(--duration-slow)` 淡出再淡入；聚焦、已有文字、輸入法組字中或查詢中停止輪播；`prefers-reduced-motion` 時不做過渡。句子由 `constants/inputHints.ts` 依 Tab 與現存自訂欄位組裝。
+   - 確認頁（`components/RecordTable.vue`）：整批都不是今天時，資訊區日期改為 `2026-12-29（昨天）`，`var(--accent)`、字重 500；多筆日期不同時，非今天的那幾筆在類別下方加一行 `var(--size-label)` accent 日期，點擊開啟編輯面板。
+   - 編輯面板（`EditSheet.vue`）「消費日期」：原生 `<input type="date">`，沿用 `.edit-field input` 樣式（16px），最小高度 44px、文字靠左，不可選未來日期。
+
 ---
 
 ## 四、允許保留的 Hardcoded 例外清單
@@ -111,6 +116,7 @@
 ---
 
 ## 修訂紀錄（Revision Log）
+- **2026-12-30**：第三節新增第 6 點（首頁輪播提示、確認頁與編輯面板的日期）；`main.css` 新增 `--duration-slow`（對應既有 `primitive.duration.slow` 0.5s）。
 - **2026-12-25**：從舊版 `CLAUDE.md` 抽離視覺規範並建立初版 `Skills/dev/design-system.md`，確立 `tokens.json` 單一事實來源、查詢結果頁鎖定規格及外部設計防飄移收斂 SOP。
 - **2026-12-25**：`scan-hardcoded-values.js` 改為動態讀取 `tokens.json` 並內建第四節白名單，第五節補 `--verbose` 用法；新增字級 CSS 變數（`--size-*`）並於第二節明訂引用方式；第三節查詢結果頁字級規格由「全頁統一 12px」更正為「明細列表與說明文字統一 12px」，與實際畫面一致。
 - **2026-12-29**：Phase 2 驗收修正：紀錄列表 Info 圖示改為 `StickyNote`，右側三欄改以 `.row-trail`＋`--record-info-gap`（新增 token `component.record-row.info-slot-gap`）讓圖示左右留白等寬；新增欄位分流規格（短屬性同行、備註類收進筆記圖示）與首頁模糊意圖提問樣式。

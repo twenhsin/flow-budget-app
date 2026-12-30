@@ -11,6 +11,8 @@ export interface BudgetRecord {
   suggestedCategory?: string
   /** 自訂欄位值，key 為欄位 id（constants/customFields.ts） */
   custom_data?: Record<string, string>
+  /** 消費日期 YYYY-MM-DD（確認頁與編輯面板用；存檔時換成 created_at，constants/entryDate.ts） */
+  date?: string
 }
 
 export type { CustomField, CustomFieldDraft, CustomFieldType } from '~/constants/customFields'

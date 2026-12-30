@@ -9,11 +9,13 @@ import {
 import { extractCustomData, fillOptionsFromName, getCustomFields, normalizeMemoryNames, stripFieldText } from '../utils/customFields'
 import { guessCategoryByKeyword, resolveEntries, segmentEntries, type AiEntry } from '../utils/entryMath'
 import { getTwCalendar } from '../utils/queryDates'
+import { entryDateOffsets, shiftDate, stripDateWords } from '../../constants/entryDate'
 
 /**
  * 記帳解析（規格：Skills/product/ai-prompt-builder.md 第三節 A）
  * 一句話可拆成多筆；AI 負責拆解品項與分類並抄出算式，金額由 entryMath 計算，
  * 每一筆各自套用個人修正記憶（Exact Match 優先）。
+ * 日期由程式依時間詞換算（今天／昨天／前天／大前天，含「昨日咖啡100」這種無空格寫法），時間詞從品項剝離。
  * 回傳 { expenses: [...] }，另保留第一筆的 name/amount/category 供舊版前端（PWA 快取）相容。
  * GPT 失敗（額度用完、逾時、回應壞掉）時不報錯，改用確定性切分＋修正記憶＋關鍵字分類，回傳 degraded: true。
  */
@@ -74,19 +76,22 @@ export default defineEventHandler(async (event) => {
   if (degraded) console.error(`[parse-entry] GPT 不可用（${ai.reason}），改用確定性解析`)
 
   const today = getTwCalendar().today
-  const expenses = resolveEntries(aiItems, text, availableCategories).map((e) => {
+  const resolved = resolveEntries(aiItems, text, availableCategories)
+  // 日期：時間詞套用到它後面的品項，直到下一個時間詞（「昨天咖啡100 今天午餐120」各自換算）
+  const dateOffsets = entryDateOffsets(text, resolved.map(e => e.name))
+  const expenses = resolved.map((e, i) => {
     // 自訂欄位：每一筆各自驗證（單選須為選項之一或其常用簡稱、文字須出現在原文），key 轉為欄位 id
     // AI 沒填但品項頭尾連寫了選項（「沙士街口」）時由程式補上並剝離
-    const filled = fillOptionsFromName(e.name, extractCustomData(e.aiCustom, text, customFields), customFields)
+    const filled = fillOptionsFromName(stripDateWords(e.name), extractCustomData(e.aiCustom, text, customFields), customFields)
     const custom_data = filled.custom_data
-    const item = stripFieldText(filled.name, custom_data, customFields)
+    const item = stripDateWords(stripFieldText(filled.name, custom_data, customFields))
     // Exact Match 優先：以清洗後的品項比對修正紀錄，完全相同時直接套用（不信任 AI 這次的判斷）
     const exactCategory = findExactCorrection(item, memory) ?? findExactCorrection(e.name, memory)
     if (exactCategory) console.log(`[parse-entry] Exact Match 套用修正：「${item}」→ ${exactCategory}（AI 原判 ${e.aiCategory}）`)
     if (e.amountSource !== 'ai_expr' && !degraded) console.log(`[parse-entry] 「${e.name}」金額來源：${e.amountSource}`)
     const category = exactCategory
       ?? (degraded ? findExactCorrection(item, historyMemory) ?? guessCategoryByKeyword(item, availableCategories) : e.aiCategory)
-    return { item, amount: e.amount, category, date: today, custom_data }
+    return { item, amount: e.amount, category, date: shiftDate(today, -dateOffsets[i]), custom_data }
   })
 
   if (!expenses.length) {

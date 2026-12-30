@@ -1,6 +1,7 @@
 import type { BudgetRecord } from '~/types'
 import { getGuestExpenses } from '~/composables/useGuestExpenses'
 import { getGuestCustomFields } from '~/composables/useCustomFields'
+import { entryDateOffsets, localDateKey, shiftDate, stripDateWords } from '~/constants/entryDate'
 
 export const useRecords = () => {
   const pendingRecords = useState<BudgetRecord[]>('pendingRecords', () => [])
@@ -40,9 +41,11 @@ export const useRecords = () => {
   const parseTextEntry = (text: string): BudgetRecord => {
     const match = text.match(/(\d+)/)
     const amount = match ? parseInt(match[1]) : 0
-    const name = text.replace(/\d+/g, '').replace(/[元塊$/,\s]/g, '').trim() || text
+    const raw = text.replace(/\d+/g, '').replace(/[元塊$/,\s]/g, '').trim() || text
+    const name = stripDateWords(raw)
     const category = guessCategory(name)
-    return { name: name || text, amount, category, suggestedCategory: category }
+    const date = shiftDate(localDateKey(), -entryDateOffsets(text, [name])[0])
+    return { name, amount, category, suggestedCategory: category, date }
   }
 
   /** AI 解析：一句話可拆成多筆（例如「衣服120舒壓200」、「菜市場45+120+60」），金額由後端程式計算 */
@@ -79,6 +82,7 @@ export const useRecords = () => {
         ...(!data.degraded && { aiCategory: e.category }),
         suggestedCategory: e.category,
         custom_data: 'custom_data' in e ? e.custom_data ?? {} : {},
+        ...('date' in e && e.date && { date: e.date }),
       }))
     }
     catch (e: unknown) {

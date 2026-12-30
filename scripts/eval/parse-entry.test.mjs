@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 記帳解析：算式與多筆輸入的確定性測試（模擬 GPT，不呼叫 OpenAI）
- * 驗證金額全由程式計算（含擋下 AI 心算）、多筆切分、每筆各自套用個人修正記憶、舊版欄位相容。
+ * 驗證金額全由程式計算（含擋下 AI 心算）、多筆切分、每筆各自套用個人修正記憶、舊版欄位相容、時間詞換算日期與品項剝離。
  *
  * 用法：TZ=UTC node --import ./scripts/eval/harness/register.mjs scripts/eval/parse-entry.test.mjs
  */
@@ -14,6 +14,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const imp = p => import(pathToFileURL(path.join(ROOT, p)).href)
 const { evaluateExpression, toAmount, segmentEntries, isGroundedExpression, resolveEntries } = await imp('server/utils/entryMath.ts')
 const handler = (await imp('server/api/parse-entry.post.ts')).default
+const { getTwCalendar } = await imp('server/utils/queryDates.ts')
+const { stripDateWords, entryDateOffsets, shiftDate, relativeDayLabel, formatEntryDate, dateToCreatedAt, localDateKey } = await imp('constants/entryDate.ts')
 
 const USER = 'u1'
 // 個人修正記憶：貓咪看診 → 寵物（AI 常誤判為醫療／其他）
@@ -22,9 +24,11 @@ const corrections = [
 ]
 
 async function parse(text, aiItems) {
-  mockOpenAI([{ items: aiItems }])
+  mockOpenAI([aiItems === null ? mockOpenAI.error(429, 'insufficient_quota') : { items: aiItems }])
   const log = console.log
+  const err = console.error
   console.log = () => {}
+  console.error = () => {}
   try {
     return await handler({
       body: { text, userCategories: [] },
@@ -32,7 +36,7 @@ async function parse(text, aiItems) {
       user: { id: USER },
     })
   }
-  finally { console.log = log }
+  finally { console.log = log; console.error = err }
 }
 
 const tests = []
@@ -133,6 +137,64 @@ test('舊版欄位相容：保留第一筆的 name／amount／category', async (
 test('resolveEntries：AI 漏抄算式時，依品項名稱對回確定性切分', () => {
   const out = resolveEntries([{ name: '菜市場', amount_expr: '', category: '餐飲' }, { name: '雞腿', category: '餐飲' }], '菜市場45+120 雞腿80', ['餐飲'])
   assert.deepEqual(out.map(e => [e.name, e.amount, e.amountSource]), [['菜市場', 165, 'segment'], ['雞腿', 80, 'segment']])
+})
+
+test('時間詞剝離：頭尾的今天／昨日／前天／大前天移除，品項中間與只有時間詞時保留', () => {
+  assert.equal(stripDateWords('昨日咖啡'), '咖啡')
+  assert.equal(stripDateWords('前天 晚餐'), '晚餐')
+  assert.equal(stripDateWords('大前天計程車'), '計程車')
+  assert.equal(stripDateWords('咖啡 昨天'), '咖啡')
+  assert.equal(stripDateWords('午餐吃今天的特價'), '午餐吃今天的特價')
+  assert.equal(stripDateWords('昨天'), '昨天')
+})
+
+test('日期偏移：有無空格都換算；時間詞管到下一個時間詞；句尾時間詞套用到前面', () => {
+  assert.deepEqual(entryDateOffsets('昨日咖啡100', ['咖啡']), [1])
+  assert.deepEqual(entryDateOffsets('前天晚餐 250', ['晚餐']), [2])
+  assert.deepEqual(entryDateOffsets('大前天計程車300', ['計程車']), [3], '大前天不可被當成前天')
+  assert.deepEqual(entryDateOffsets('前日早餐60', ['早餐']), [2])
+  assert.deepEqual(entryDateOffsets('昨天咖啡100 今天午餐120 晚餐200', ['咖啡', '午餐', '晚餐']), [1, 0, 0])
+  assert.deepEqual(entryDateOffsets('早餐60 昨天晚餐200', ['早餐', '晚餐']), [0, 1])
+  assert.deepEqual(entryDateOffsets('咖啡100 昨天', ['咖啡']), [1])
+  assert.deepEqual(entryDateOffsets('午餐 120', ['午餐']), [0])
+  assert.deepEqual(entryDateOffsets('昨天 咖啡 100', ['昨天咖啡']), [1], 'AI 把時間詞留在品項時也要能定位')
+})
+
+test('日期顯示與存檔：相對說法、格式、created_at 保留原本時間', () => {
+  assert.equal(shiftDate('2027-01-01', -1), '2026-12-31')
+  assert.equal(relativeDayLabel('2026-12-29', '2026-12-30'), '昨天')
+  assert.equal(relativeDayLabel('2026-12-27', '2026-12-30'), '大前天')
+  assert.equal(relativeDayLabel('2026-12-20', '2026-12-30'), '10 天前')
+  assert.equal(formatEntryDate('2026-12-29', '2026-12-30'), '2026-12-29（昨天）')
+  const base = new Date(2026, 11, 30, 21, 15)
+  const moved = new Date(dateToCreatedAt('2026-12-28', base))
+  assert.equal(localDateKey(moved), '2026-12-28')
+  assert.deepEqual([moved.getHours(), moved.getMinutes()], [21, 15])
+})
+
+test('「昨日咖啡100」→ 品項「咖啡」、日期為昨天（AI 把時間詞留在品項也一樣）', async () => {
+  const today = getTwCalendar().today
+  const r = await parse('昨日咖啡100', [{ name: '昨日咖啡', amount_expr: '100', category: '飲料' }])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.date]), [['咖啡', 100, shiftDate(today, -1)]])
+  const r2 = await parse('昨日咖啡100', [{ name: '咖啡', amount_expr: '100', category: '飲料' }])
+  assert.deepEqual(r2.expenses.map(e => [e.item, e.date]), [['咖啡', shiftDate(today, -1)]])
+})
+
+test('「前天晚餐 250」→ 品項「晚餐」、日期為前天；AI 不可用的降級解析也一樣', async () => {
+  const today = getTwCalendar().today
+  const r = await parse('前天晚餐 250', [{ name: '晚餐', amount_expr: '250', category: '餐飲' }])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.date]), [['晚餐', 250, shiftDate(today, -2)]])
+  const degraded = await parse('前天晚餐 250', null)
+  assert.equal(degraded.degraded, true)
+  assert.deepEqual(degraded.expenses.map(e => [e.item, e.amount, e.category, e.date]), [['晚餐', 250, '餐飲', shiftDate(today, -2)]])
+})
+
+test('多筆各自換算日期；沒有時間詞一律今天', async () => {
+  const today = getTwCalendar().today
+  const r = await parse('昨天咖啡100 今天午餐120', [{ name: '咖啡', amount_expr: '100', category: '飲料' }, { name: '午餐', amount_expr: '120', category: '餐飲' }])
+  assert.deepEqual(r.expenses.map(e => [e.item, e.date]), [['咖啡', shiftDate(today, -1)], ['午餐', today]])
+  const plain = await parse('午餐100元', [{ name: '午餐', amount_expr: '100', category: '餐飲' }])
+  assert.equal(plain.expenses[0].date, today)
 })
 
 let fail = 0

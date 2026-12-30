@@ -4,6 +4,7 @@
  * 以完整 parse-entry handler 測試：單筆算式、無空格多筆、算式＋多筆混合、分隔符與換行、個人記憶鎖定、自訂欄位萃取。
  * 所有題目都帶入自訂欄位（備註、支付方式），同時驗證欄位注入不影響一般記帳。
  * 金額必須等於程式依原文計算的結果；有修正記憶的品項必須套用使用者類別。
+ * 每一筆的日期都要比對：沒有時間詞為今天，有時間詞（昨天、前天…）依 days 換算，且時間詞不可留在品項。
  *
  * 用法：TZ=UTC node --import ./scripts/eval/harness/register.mjs scripts/eval/parse-entry.eval.mjs [--verbose]
  * 金鑰：從專案根目錄 .env 讀入 OPENAI_API_KEY，僅載入 process，不會輸出任何內容。
@@ -24,6 +25,8 @@ if (!process.env.OPENAI_API_KEY) {
 }
 
 const handler = (await import(pathToFileURL(path.join(ROOT, 'server/api/parse-entry.post.ts')).href)).default
+const { getTwCalendar } = await import(pathToFileURL(path.join(ROOT, 'server/utils/queryDates.ts')).href)
+const { shiftDate } = await import(pathToFileURL(path.join(ROOT, 'constants/entryDate.ts')).href)
 
 const USER = 'u1'
 const correctionRow = (name, category, i) => ({ id: `c${i}`, user_id: USER, name, category, is_user_corrected: true, corrected_at: `2026-12-2${i}T00:00:00Z`, created_at: `2026-12-2${i}T00:00:00Z` })
@@ -39,6 +42,7 @@ const customFields = [
 
 // expect：依序比對每一筆 [品項需包含的字, 金額, (可選)類別, (可選)custom_data]；未指定 custom_data 時必須為空
 // exactItem：品項必須完全相等（驗證殘留字詞清洗）
+// days：每一筆往前推幾天（未指定為今天）
 const CASES = [
   { q: '菜市場45+120+60', expect: [['菜市場', 225, '餐飲']] },
   { q: '衣服120舒壓200雞腿80牛奶90', expect: [['衣服', 120], ['舒壓', 200], ['雞腿', 80], ['牛奶', 90]] },
@@ -66,6 +70,13 @@ const CASES = [
   { q: '沙士街口49', exactItem: true, expect: [['沙士', 49, '飲料', { 'f-pay': '街口支付' }]] },
   { q: '可樂街口49', exactItem: true, expect: [['可樂', 49, '飲料', { 'f-pay': '街口支付' }]] },
   { q: '牛肉麵LinePay180', exactItem: true, expect: [['牛肉麵', 180, '餐飲', { 'f-pay': 'Line Pay' }]] },
+  // 時間詞：換算日期並從品項剝離（含無空格寫法）
+  { q: '昨日咖啡100', exactItem: true, days: [1], expect: [['咖啡', 100, '飲料']] },
+  { q: '前天晚餐 250', exactItem: true, days: [2], expect: [['晚餐', 250, '餐飲']] },
+  { q: '大前天 計程車 300', exactItem: true, days: [3], expect: [['計程車', 300, '交通']] },
+  { q: '今日早餐60', exactItem: true, days: [0], expect: [['早餐', 60, '餐飲']] },
+  { q: '昨天咖啡100 今天午餐120', exactItem: true, days: [1, 0], expect: [['咖啡', 100, '飲料'], ['午餐', 120, '餐飲']] },
+  { q: '昨天晚餐吃火鍋 680', days: [1], expect: [['火鍋', 680, '餐飲']] },
 ]
 
 const out = s => process.stdout.write(s + '\n')
@@ -81,6 +92,9 @@ async function parse(text) {
 
 const sortKeys = o => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)))
 
+const today = getTwCalendar().today
+const DATE_WORD_RE = /大前天|前天|前日|昨天|昨日|今天|今日/
+
 function check(c, r) {
   const errs = []
   const got = r.expenses ?? []
@@ -92,6 +106,9 @@ function check(c, r) {
     if (c.exactItem ? e.item !== name : !e.item.includes(name)) errs.push(`第 ${i + 1} 筆品項=${e.item}（預期${c.exactItem ? '' : '包含 '}${name}）`)
     if (e.amount !== amount) errs.push(`第 ${i + 1} 筆金額=${e.amount}（預期 ${amount}）`)
     if (category && e.category !== category) errs.push(`第 ${i + 1} 筆類別=${e.category}（預期 ${category}）`)
+    const date = shiftDate(today, -(c.days?.[i] ?? 0))
+    if (e.date !== date) errs.push(`第 ${i + 1} 筆日期=${e.date}（預期 ${date}）`)
+    if (DATE_WORD_RE.test(e.item)) errs.push(`第 ${i + 1} 筆品項殘留時間詞：${e.item}`)
   })
   return errs
 }
@@ -106,7 +123,7 @@ for (const { c, r, errs } of results) {
   if (!errs.length) pass++
   out(`${errs.length ? '❌' : '✅'} ${JSON.stringify(c.q)}`)
   for (const e of errs) out(`     ${e}`)
-  if ((VERBOSE || errs.length) && r) out(`     → ${r.expenses.map(e => `${e.item} $${e.amount}（${e.category}）${Object.keys(e.custom_data ?? {}).length ? JSON.stringify(e.custom_data) : ''}`).join('｜')}`)
+  if ((VERBOSE || errs.length) && r) out(`     → ${r.expenses.map(e => `${e.item} $${e.amount}（${e.category}，${e.date}）${Object.keys(e.custom_data ?? {}).length ? JSON.stringify(e.custom_data) : ''}`).join('｜')}`)
 }
 out(`\n通過 ${pass}/${CASES.length}`)
 process.exitCode = pass === CASES.length ? 0 : 1

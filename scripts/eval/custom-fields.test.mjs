@@ -16,6 +16,7 @@ const { detectFieldCommand, detectFieldIntent, checkFieldDraft, liveCustomData, 
 const { extractCustomData, extractFieldDraft, fillOptionsFromName, normalizeMemoryNames, parseFieldCommand, stripFieldText } = await imp('server/utils/customFields.ts')
 const { guessCategoryByKeyword } = await imp('server/utils/entryMath.ts')
 const { isComposingEnter } = await imp('utils/keyboard.ts')
+const { buildInputHints } = await imp('constants/inputHints.ts')
 const parseHandler = (await imp('server/api/parse-entry.post.ts')).default
 const commandHandler = (await imp('server/api/field-command.post.ts')).default
 const { isBillableQueryAction } = await imp('composables/useQuota.ts')
@@ -276,6 +277,24 @@ test('IME 組字中的 Enter 不送出', () => {
   assert.equal(isComposingEnter({ isComposing: true, keyCode: 13 }), true)
   assert.equal(isComposingEnter({ isComposing: false, keyCode: 229 }), true)
   assert.equal(isComposingEnter({ isComposing: false, keyCode: 13 }), false)
+})
+
+test('首頁輪播提示：依現存欄位動態組裝，欄位滿 3 個不再引導新增', () => {
+  const base = ['輸入消費，例如：午餐 50', '試試累計：菜市場 50+85+24+100', '試試多筆：咖啡 100 早餐 35 飲料 45', '試試補記：昨天晚餐吃火鍋 680']
+  assert.deepEqual(buildInputHints('record', []), [...base, '想多記一項？試試「幫我加一個消費地點欄位」'])
+  assert.deepEqual(buildInputHints('query', []), ['問問看：這個月花了多少？', '試試：上週餐飲的總花費'])
+
+  const pay = { id: 'f-pay', name: '支付方式', field_type: 'select', options: ['街口支付', '現金'], is_visible: false, sort_order: 0 }
+  const place = { id: 'f-place', name: '消費地點', field_type: 'text', options: [], is_visible: true, sort_order: 1 }
+  const note = { id: 'f-note', name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 2 }
+  const two = buildInputHints('record', [pay, place])
+  assert.deepEqual(two.slice(4), ['試試：沙士 49 街口支付', '試試：咖啡 85 便利商店', '想多記一項？試試「幫我加一個備註欄位」'], '引導句要建議使用者還沒有的欄位；隱藏欄位照樣示範（決策 B）')
+  const full = buildInputHints('record', [pay, place, note])
+  assert.equal(full.length, 7)
+  assert.ok(!full.some(h => h.startsWith('想多記一項')), '已達 3 個上限不顯示引導句')
+  assert.equal(full[6], '試試：拿鐵 70 備註請同事')
+  assert.equal(buildInputHints('query', [place, pay]).at(-1), '試試：這個月用街口支付花了多少？')
+  assert.equal(buildInputHints('record', [{ ...place, id: 'f-x', name: '同行者' }])[4], '試試在消費後補上同行者')
 })
 
 let fail = 0

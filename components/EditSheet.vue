@@ -69,6 +69,10 @@
           <label>金額</label>
           <input v-model.number="form.amount" type="number" placeholder="0">
         </div>
+        <div class="edit-field">
+          <label>消費日期</label>
+          <input v-model="dateValue" class="edit-date" type="date" :max="todayKey" required>
+        </div>
 
         <!-- 自訂欄位：含列表隱藏的欄位（決策 B：隱藏只影響紀錄列表的 Info 圖示） -->
         <div v-for="f in customFields" :key="f.id" class="edit-field">
@@ -249,6 +253,7 @@ import type { UserCategory } from '~/constants/categories'
 import type { BudgetRecord } from '~/types'
 import { FIELD_VALUE_MAX } from '~/constants/customFields'
 import { isComposingEnter } from '~/utils/keyboard'
+import { localDateKey } from '~/constants/entryDate'
 
 const props = defineProps<{
   visible: boolean
@@ -551,6 +556,10 @@ const lucideIcon = (name: string): any => {
 
 // ── Custom fields ──────────────────────────────────────────────────────────────
 
+/** 消費日期 YYYY-MM-DD（不可選未來日期；清空時沿用原日期） */
+const dateValue = ref('')
+const todayKey = ref(localDateKey())
+
 /** 表單中的自訂欄位值（key 為欄位 id） */
 const customValues = reactive<Record<string, string>>({})
 
@@ -564,6 +573,9 @@ watch(
   (r) => {
     if (!r) return
     Object.assign(form, r)
+    // 日期：確認頁帶解析出的日期，已存檔的紀錄取 created_at 的本地日期，都沒有就是今天
+    todayKey.value = localDateKey()
+    dateValue.value = r.date ?? (r.created_at ? localDateKey(r.created_at) : todayKey.value)
     for (const k of Object.keys(customValues)) delete customValues[k]
     Object.assign(customValues, r.custom_data ?? {})
   },
@@ -579,7 +591,10 @@ const save = () => {
     const v = (customValues[f.id] ?? '').trim().slice(0, FIELD_VALUE_MAX)
     if (v) custom_data[f.id] = v
   }
-  emit('save', { ...form, custom_data })
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateValue.value) && dateValue.value <= todayKey.value
+    ? dateValue.value
+    : props.record?.date ?? (props.record?.created_at ? localDateKey(props.record.created_at) : todayKey.value)
+  emit('save', { ...form, custom_data, date })
 }
 </script>
 
@@ -672,6 +687,18 @@ h3 {
 .edit-field input:focus,
 .edit-field select:focus {
   border-color: var(--accent);
+}
+
+.edit-date {
+  display: block;
+  min-height: 44px;
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: left;
+}
+
+.edit-date::-webkit-date-and-time-value {
+  text-align: left;
 }
 
 .field-pills {

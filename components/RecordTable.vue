@@ -1,7 +1,8 @@
 <template>
   <div class="record-table">
     <div class="table-info">
-      <span class="table-date">{{ formattedDate }}</span>
+      <!-- 整批都不是今天（「昨日咖啡100」）→ 資訊區改顯示該日期，讓使用者確認已套用 -->
+      <span class="table-date" :class="{ 'table-date--past': headerIsPast }">{{ headerDate }}</span>
       <span class="table-total">支出：-{{ totalAmount }}</span>
     </div>
     <div class="table-rows">
@@ -13,6 +14,10 @@
         <div class="row-info">
           <span class="row-name">{{ record.name }}</span>
           <span class="row-cat">{{ [record.category, ...fieldValues(record)].join(' · ') }}</span>
+          <!-- 多筆日期不同時逐筆標示非今天的日期，點擊開啟編輯面板修改 -->
+          <button v-if="showRowDate(record)" type="button" class="row-date" @click="$emit('edit', i)">
+            {{ formatEntryDate(dateOf(record), today) }}
+          </button>
         </div>
         <span class="row-amount">-{{ record.amount }}</span>
         <button class="row-edit-btn" @click="$emit('edit', i)">
@@ -30,6 +35,7 @@
 import type { BudgetRecord } from '~/types'
 import { catColor as catColorBuiltin } from '~/constants/categories'
 import { FIELD_INLINE_MAX, liveCustomData } from '~/constants/customFields'
+import { formatEntryDate, localDateKey } from '~/constants/entryDate'
 const { getCatColor } = useUserCategories()
 const catColor = (name: string) => getCatColor(name) ?? catColorBuiltin(name)
 // 確認頁顯示 AI 萃取到的自訂欄位值（依欄位順序，含列表隱藏的欄位；每個值超過 FIELD_INLINE_MAX 字截斷）
@@ -51,6 +57,17 @@ const formattedDate = computed(() => {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
 })
 const totalAmount = computed(() => props.records.reduce((s, r) => s + r.amount, 0))
+
+// 消費日期（解析出的時間詞，或在編輯面板改過的日期）；沒有日期就是今天
+const today = localDateKey()
+const dateOf = (r: BudgetRecord) => r.date ?? today
+const sharedDate = computed(() => {
+  const dates = new Set(props.records.map(dateOf))
+  return dates.size === 1 ? [...dates][0] : null
+})
+const headerIsPast = computed(() => !!sharedDate.value && sharedDate.value !== today)
+const headerDate = computed(() => headerIsPast.value ? formatEntryDate(sharedDate.value!, today) : formattedDate.value)
+const showRowDate = (r: BudgetRecord) => !sharedDate.value && dateOf(r) !== today
 </script>
 
 <style scoped>
@@ -69,6 +86,11 @@ const totalAmount = computed(() => props.records.reduce((s, r) => s + r.amount, 
   font-size: var(--size-label);
   color: var(--text-soft);
   border-bottom: 1px solid var(--border);
+}
+
+.table-date--past {
+  color: var(--accent);
+  font-weight: 500;
 }
 
 .table-rows {
@@ -126,6 +148,17 @@ const totalAmount = computed(() => props.records.reduce((s, r) => s + r.amount, 
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.row-date {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: 'Noto Sans TC', sans-serif;
+  font-size: var(--size-label);
+  color: var(--accent);
+  cursor: pointer;
 }
 
 .row-amount {

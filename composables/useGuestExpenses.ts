@@ -29,7 +29,7 @@ export function addGuestExpense(data: Omit<GuestExpense, 'id' | 'created_at'>): 
   return entry
 }
 
-export function updateGuestExpense(id: string, data: Partial<Pick<GuestExpense, 'name' | 'amount' | 'category'>>) {
+export function updateGuestExpense(id: string, data: Partial<Pick<GuestExpense, 'name' | 'amount' | 'category' | 'created_at'>>) {
   const all = getGuestExpenses()
   const idx = all.findIndex(e => e.id === id)
   if (idx !== -1) all[idx] = { ...all[idx], ...data }

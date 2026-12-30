@@ -129,6 +129,7 @@
 <script setup lang="ts">
 import type { BudgetRecord, CustomFieldDraft, EntryMode } from '~/types'
 import { isComposingEnter } from '~/utils/keyboard'
+import { dateToCreatedAt, localDateKey } from '~/constants/entryDate'
 
 definePageMeta({ layout: 'bare' })
 
@@ -316,6 +317,7 @@ const confirmRecord = async () => {
   saveError.value = ''
 
   const now = new Date().toISOString()
+  const today = localDateKey()
   const rows = pendingRecords.value.map((r) => {
     // 存檔前把建議類別（AI 或降級規則）改掉 → 記為使用者修正（類別修正記憶，ai-prompt-builder 第二節）
     const suggested = r.aiCategory ?? r.suggestedCategory
@@ -330,6 +332,8 @@ const confirmRecord = async () => {
       is_user_corrected: corrected,
       corrected_at: corrected ? now : null,
       custom_data: r.custom_data ?? {},
+      // 補記（昨天、前天或在編輯面板改過日期）：日期換成該天、時間沿用現在；今天則交給資料庫預設
+      ...(r.date && r.date !== today && { created_at: dateToCreatedAt(r.date) }),
     }
   })
 
