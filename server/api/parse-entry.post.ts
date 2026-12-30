@@ -82,7 +82,7 @@ export default defineEventHandler(async (event) => {
   const expenses = resolved.map((e, i) => {
     // 自訂欄位：每一筆各自驗證（單選須為選項之一或其常用簡稱、文字須出現在原文），key 轉為欄位 id
     // AI 沒填但品項頭尾連寫了選項（「沙士街口」）時由程式補上並剝離
-    const filled = fillOptionsFromName(stripDateWords(e.name), extractCustomData(e.aiCustom, text, customFields), customFields)
+    const filled = fillOptionsFromName(stripDateWords(e.name), extractCustomData(e.aiCustom, text, customFields, e.name), customFields)
     const custom_data = filled.custom_data
     const item = stripDateWords(stripFieldText(filled.name, custom_data, customFields))
     // Exact Match 優先：以清洗後的品項比對修正紀錄，完全相同時直接套用（不信任 AI 這次的判斷）

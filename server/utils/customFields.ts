@@ -67,10 +67,12 @@ const compact = (s: string) => normalizeEntry(s).replace(/\s+/g, '').toLowerCase
 
 /**
  * AI 輸出的 custom（key 為欄位名稱）→ custom_data（key 為欄位 id）
- * - 單選：必須是選項之一（忽略大小寫與空白，接受常用簡稱：「街口」→「街口支付」），否則丟棄
+ * - 單選（常用選項＋自由輸入）：命中選項或其常用簡稱時存選項原文（「街口」→「街口支付」）；
+ *   不在選項中、但原文確實寫了這個詞（「咖啡50街口全家」的「全家」）時保留原文；
+ *   是其他單選欄位的選項、等於品項名稱、或只是數字時丟棄（防止 AI 把支付方式或品項塞進地點）
  * - 文字：必須出現在使用者原文中，否則丟棄（防止 AI 編造備註）
  */
-export function extractCustomData(aiCustom: unknown, input: string, fields: CustomField[]): Record<string, string> {
+export function extractCustomData(aiCustom: unknown, input: string, fields: CustomField[], itemName = ''): Record<string, string> {
   if (!aiCustom || typeof aiCustom !== 'object' || Array.isArray(aiCustom)) return {}
   const src = aiCustom as Record<string, unknown>
   const out: Record<string, string> = {}
@@ -83,12 +85,21 @@ export function extractCustomData(aiCustom: unknown, input: string, fields: Cust
     if (f.field_type === 'select') {
       const hit = matchOption(value, f.options)
       if (hit) out[f.id] = hit
+      else if (isGroundedFreeValue(value, input, itemName, fields.filter(o => o.id !== f.id))) out[f.id] = value
     }
     else if (compact(input).includes(compact(value))) {
       out[f.id] = value
     }
   }
   return out
+}
+
+/** 單選欄位的自由值：原文有寫、不是數字、不是品項本身、也不是其他單選欄位的選項 */
+function isGroundedFreeValue(value: string, input: string, itemName: string, others: CustomField[]): boolean {
+  const v = compact(value)
+  if (!v || /^[\d.+\-*/]+$/.test(v) || !compact(input).includes(v)) return false
+  if (itemName && compact(itemName) === v) return false
+  return !others.some(o => o.field_type === 'select' && matchOption(value, o.options))
 }
 
 // 介系詞只在緊接著被移除的欄位值時一起移除（「在momo」整段拿掉，「到府清潔」不受影響）

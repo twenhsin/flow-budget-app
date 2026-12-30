@@ -29,7 +29,7 @@
               <span class="cfm-row-sub">{{ fieldSummary(f) }}</span>
             </div>
             <label class="cfm-toggle" :title="f.is_visible ? '列表顯示中' : '列表已隱藏'">
-              <input type="checkbox" :checked="f.is_visible" :disabled="busy" @change="toggleVisible(f)">
+              <input type="checkbox" :checked="f.is_visible" :disabled="busy" @change="toggleVisible(f, $event)">
               <span class="cfm-toggle-track" />
             </label>
             <button type="button" class="cfm-icon-btn" aria-label="編輯欄位" @click="openEditor(f)">
@@ -92,7 +92,7 @@ const editorVisible = ref(false)
 const editingField = ref<CustomField | null>(null)
 const editorError = ref('')
 
-const fieldSummary = (f: CustomField) => f.field_type === 'select' ? `單選：${f.options.join('、')}` : '文字'
+const fieldSummary = (f: CustomField) => f.field_type === 'select' ? `常用選項：${f.options.join('、')}（可自由輸入）` : '文字'
 
 const run = async (fn: () => Promise<{ ok: boolean; message?: string }>) => {
   busy.value = true
@@ -103,7 +103,11 @@ const run = async (fn: () => Promise<{ ok: boolean; message?: string }>) => {
   return r.ok
 }
 
-const toggleVisible = (f: CustomField) => run(() => updateField(f.id, { is_visible: !f.is_visible }))
+// 儲存失敗時把開關撥回實際狀態（否則畫面顯示開啟、資料其實是隱藏）
+const toggleVisible = async (f: CustomField, e: Event) => {
+  const ok = await run(() => updateField(f.id, { is_visible: !f.is_visible }))
+  if (!ok) (e.target as HTMLInputElement).checked = f.is_visible
+}
 
 const remove = async (f: CustomField) => {
   if (await run(() => deleteField(f.id))) confirmDeleteId.value = null

@@ -37,7 +37,8 @@ const categories = ['寵物', '舒壓'].map(name => ({ user_id: USER, name }))
 const customFields = [
   { id: 'f-note', user_id: USER, name: '備註', field_type: 'text', options: [], is_visible: true, sort_order: 0 },
   { id: 'f-pay', user_id: USER, name: '支付方式', field_type: 'select', options: ['現金', '刷卡', 'Line Pay', '街口支付'], is_visible: false, sort_order: 1 },
-  { id: 'f-place', user_id: USER, name: '消費地點', field_type: 'text', options: [], is_visible: true, sort_order: 2 },
+  // 消費地點為「常用選項＋自由輸入」：命中選項存選項原文，選項外但原文有寫的地點照抄（全聯、家樂福、全家）
+  { id: 'f-place', user_id: USER, name: '消費地點', field_type: 'select', options: ['momo', '蝦皮', '菜市場'], is_visible: true, sort_order: 2 },
 ]
 
 // expect：依序比對每一筆 [品項需包含的字, 金額, (可選)類別, (可選)custom_data]；未指定 custom_data 時必須為空
@@ -70,6 +71,10 @@ const CASES = [
   { q: '沙士街口49', exactItem: true, expect: [['沙士', 49, '飲料', { 'f-pay': '街口支付' }]] },
   { q: '可樂街口49', exactItem: true, expect: [['可樂', 49, '飲料', { 'f-pay': '街口支付' }]] },
   { q: '牛肉麵LinePay180', exactItem: true, expect: [['牛肉麵', 180, '餐飲', { 'f-pay': 'Line Pay' }]] },
+  // 單選欄位選項外的值：原文有寫就保留，且不可把支付方式當成地點
+  { q: '咖啡45街口', exactItem: true, expect: [['咖啡', 45, '飲料', { 'f-pay': '街口支付' }]] },
+  { q: '咖啡50街口全家', exactItem: true, expect: [['咖啡', 50, '飲料', { 'f-pay': '街口支付', 'f-place': '全家' }]] },
+  { q: '便當 120 在菜市場', exactItem: true, expect: [['便當', 120, '餐飲', { 'f-place': '菜市場' }]] },
   // 時間詞：換算日期並從品項剝離（含無空格寫法）
   { q: '昨日咖啡100', exactItem: true, days: [1], expect: [['咖啡', 100, '飲料']] },
   { q: '前天晚餐 250', exactItem: true, days: [2], expect: [['晚餐', 250, '餐飲']] },

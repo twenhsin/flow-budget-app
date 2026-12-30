@@ -76,7 +76,10 @@
 
         <!-- 自訂欄位：一律顯示所有現存欄位，含列表隱藏的欄位與文字欄位（決策 B：隱藏只影響紀錄列表） -->
         <div v-for="f in customFields" :key="f.id" class="edit-field">
-          <label>{{ f.name }}</label>
+          <label>
+            {{ f.name }}
+            <span v-if="!f.is_visible" class="field-hidden-tag">列表隱藏</span>
+          </label>
           <div v-if="f.field_type === 'select'" class="field-pills">
             <button
               v-for="opt in f.options"
@@ -89,6 +92,16 @@
               {{ opt }}
             </button>
           </div>
+          <!-- 單選＝常用選項＋自由輸入：點選項或直接輸入選項以外的值（例如地點「全家」） -->
+          <input
+            v-if="f.field_type === 'select'"
+            class="field-free-input"
+            type="text"
+            :maxlength="FIELD_VALUE_MAX"
+            :value="f.options.includes(customValues[f.id] ?? '') ? '' : customValues[f.id]"
+            placeholder="其他（可自由輸入）…"
+            @input="customValues[f.id] = ($event.target as HTMLInputElement).value"
+          >
           <input v-else v-model="customValues[f.id]" type="text" :maxlength="FIELD_VALUE_MAX" :placeholder="`輸入${f.name}`">
         </div>
 
@@ -699,6 +712,21 @@ h3 {
 
 .edit-date::-webkit-date-and-time-value {
   text-align: left;
+}
+
+.field-hidden-tag {
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+  color: var(--text-soft);
+  letter-spacing: 0;
+}
+
+.edit-field .field-free-input {
+  margin-top: 8px;
+  padding: 8px 14px;
+  border-style: dashed;
 }
 
 .field-pills {

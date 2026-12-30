@@ -78,6 +78,8 @@
    - `CustomFieldsModal.vue`（欄位設定）與 `CustomFieldEditor.vue`（新增／編輯欄位）：遮罩 `var(--overlay)`＋`blur(4px)`、卡片 `var(--surface-solid)`＋`var(--radius-lg)`＋`var(--shadow-modal)`、最大寬度 382px。
    - 列表顯示開關：40×24px（`component.toggle`），開 `var(--accent)`、關 `var(--disabled)`。
    - 單選選項一律為可換行 pill（`flex-wrap`、間距 8px、`var(--radius-pill)`、`1px solid var(--border-accent)`、`var(--size-label)`），選中為 `var(--accent)` 底白字；文字欄位用 16px 輸入框（`var(--size-input)`）。
+   - 編輯面板的單選欄位在 pill 下方加一個自由輸入框（`.field-free-input`）：沿用 16px 輸入框樣式，`margin-top: 8px`、`padding: 8px 14px`、虛線框，placeholder「其他（可自由輸入）…」；值是選項時輸入框為空，輸入文字時 pill 取消選取。
+   - 列表隱藏的欄位在編輯面板標籤後加「列表隱藏」小標籤（pill、`var(--border)` 底、`var(--text-soft)` 字）。
    - 「新增欄位」確認頁沿用 `pages/record.vue` 的「當前紀錄」版型（同一張卡片樣式、底部 × 與橘色 ✓），卡片右側的編輯圖示與紀錄列一致（44px、`var(--accent)`）。
    - 刪除欄位的二次確認在彈窗內展開（不用 `window.confirm`），刪除鈕 `var(--destructive)`。
    - 首頁模糊意圖提問（`pages/index.vue` `.intent-card`）：遮罩 `var(--overlay)`、卡片 `var(--surface-solid)`＋`var(--radius-lg)`、問句 `var(--size-body)`；左鈕「重新輸入消費」為 accent 外框 pill，右鈕「前往新增欄位」為 accent 實心 pill。
@@ -115,6 +117,7 @@
 ---
 
 ## 修訂紀錄（Revision Log）
+- **2026-12-30**：第三節第 5 點新增編輯面板單選欄位的自由輸入框與「列表隱藏」標籤。
 - **2026-12-30**：第三節第 4 點改寫：紀錄列表只在類別行顯示「列表顯示」開啟的單選欄位，文字欄位只在編輯面板；移除右側筆記槽位、氣泡與 token `component.record-row.info-slot-width`／`info-slot-gap`（`main.css` 的 `--record-info-slot`／`--record-info-gap` 一併移除）。
 - **2026-12-30**：第三節新增第 6 點（首頁輪播提示、確認頁與編輯面板的日期）；`main.css` 新增 `--duration-slow`（對應既有 `primitive.duration.slow` 0.5s）。
 - **2026-12-25**：從舊版 `CLAUDE.md` 抽離視覺規範並建立初版 `Skills/dev/design-system.md`，確立 `tokens.json` 單一事實來源、查詢結果頁鎖定規格及外部設計防飄移收斂 SOP。

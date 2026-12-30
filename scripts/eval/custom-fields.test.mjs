@@ -162,10 +162,11 @@ test('field-command API：非指令回 400；訪客已滿 3 個 → 上限提示
   assert.equal(r.reason, 'limit')
 })
 
-test('欄位值驗證：單選須為選項之一；文字須出現在原文；欄位名稱前綴去除', () => {
+test('欄位值驗證：單選優先對齊選項、選項外須出現在原文；文字須出現在原文；欄位名稱前綴去除', () => {
   assert.deepEqual(extractCustomData({ 支付方式: 'line pay' }, '午餐 150 line pay', FIELDS), { 'f-pay': 'Line Pay' })
   assert.deepEqual(extractCustomData({ 支付方式: '信用卡' }, '午餐 150 信用卡', FIELDS), { 'f-pay': '刷卡' }, '常用簡稱對齊選項')
-  assert.deepEqual(extractCustomData({ 支付方式: '悠遊卡' }, '午餐 150 悠遊卡', FIELDS), {})
+  assert.deepEqual(extractCustomData({ 支付方式: '悠遊卡' }, '午餐 150 悠遊卡', FIELDS), { 'f-pay': '悠遊卡' }, '選項外但原文有寫 → 保留原文')
+  assert.deepEqual(extractCustomData({ 支付方式: '悠遊卡' }, '午餐 150', FIELDS), {}, '原文沒寫 → AI 編造，丟棄')
   assert.deepEqual(extractCustomData({ 備註: '請客' }, '拿鐵 70 備註請同事', FIELDS), {})
   assert.deepEqual(extractCustomData({ 備註: '備註：請同事' }, '拿鐵 70 備註請同事', FIELDS), { 'f-note': '請同事' })
   assert.deepEqual(extractCustomData({ 不存在: 'x' }, 'x', FIELDS), {})
@@ -193,10 +194,10 @@ test('記帳解析：「拿鐵 70 備註請同事」→ custom_data 以欄位 id
   const prompt = mockOpenAI.requests[0].messages[0].content
   assert.ok(prompt.includes('[使用者自訂欄位]'))
   // 決策 B：隱藏欄位（支付方式 is_visible=false）照常注入萃取
-  assert.ok(prompt.includes('支付方式（單選，只能填：現金、刷卡、Line Pay）'))
+  assert.ok(prompt.includes('支付方式（單選，常用選項：現金、刷卡、Line Pay）'))
 })
 
-test('記帳解析：多筆各自萃取；AI 把欄位值混進品項名稱時清掉；選項外的值丟棄', async () => {
+test('記帳解析：多筆各自萃取；AI 把欄位值混進品項名稱時清掉；選項外的值原文有寫就保留', async () => {
   const r = await parse('午餐150刷卡 晚餐200現金 宵夜80悠遊卡', [
     { name: '午餐刷卡', amount_expr: '150', category: '餐飲', custom: { 支付方式: '刷卡' } },
     { name: '晚餐', amount_expr: '200', category: '餐飲', custom: { 支付方式: '現金' } },
@@ -205,7 +206,7 @@ test('記帳解析：多筆各自萃取；AI 把欄位值混進品項名稱時�
   assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.custom_data]), [
     ['午餐', 150, { 'f-pay': '刷卡' }],
     ['晚餐', 200, { 'f-pay': '現金' }],
-    ['宵夜', 80, {}],
+    ['宵夜', 80, { 'f-pay': '悠遊卡' }],
   ])
 })
 
@@ -302,6 +303,26 @@ test('首頁輪播提示：依現存欄位動態組裝，欄位滿 3 個不再�
   assert.equal(full[6], '試試：午餐 150 客戶聚餐')
   assert.equal(buildInputHints('query', [place, pay]).at(-1), '試試：這個月用街口支付花了多少？')
   assert.equal(buildInputHints('record', [{ ...place, id: 'f-x', name: '同行者' }])[4], '試試：午餐 150 客戶聚餐')
+})
+
+test('單選自由值護欄：是其他單選欄位的選項、等於品項、純數字時丟棄', () => {
+  const pay = { ...F_PAY, options: ['現金', '街口支付'] }
+  const place = { id: 'f-place', user_id: USER, name: '消費地點', field_type: 'select', options: ['momo', '蝦皮', '菜市場'], is_visible: true, sort_order: 2 }
+  const fields = [pay, place]
+  assert.deepEqual(extractCustomData({ 支付方式: '街口', 消費地點: '全家' }, '咖啡50街口全家', fields, '咖啡'), { 'f-pay': '街口支付', 'f-place': '全家' })
+  assert.deepEqual(extractCustomData({ 消費地點: '街口' }, '咖啡50街口全家', fields, '咖啡'), {}, '「街口」是支付方式的選項，不可當地點')
+  assert.deepEqual(extractCustomData({ 消費地點: '咖啡' }, '咖啡50街口全家', fields, '咖啡'), {}, '品項本身不是地點')
+  assert.deepEqual(extractCustomData({ 消費地點: '50' }, '咖啡50街口全家', fields, '咖啡'), {}, '金額不是地點')
+  assert.deepEqual(extractCustomData({ 消費地點: '蝦皮購物' }, '在蝦皮購物買手機殼', fields, '手機殼'), { 'f-place': '蝦皮購物' }, '原文寫法保留')
+  assert.deepEqual(extractCustomData({ 消費地點: 'MOMO' }, '在MOMO買', fields), { 'f-place': 'momo' }, '命中選項時存選項原文')
+})
+
+test('記帳解析：「咖啡50街口全家」→ 咖啡｜支付方式 街口支付｜消費地點 全家（地點選項沒有全家）', async () => {
+  const pay = { ...F_PAY, options: ['現金', '街口支付'], is_visible: true }
+  const place = { id: 'f-place', user_id: USER, name: '消費地點', field_type: 'select', options: ['momo', '蝦皮', '菜市場'], is_visible: true, sort_order: 2 }
+  const r = await parse('咖啡50街口全家', [{ name: '咖啡街口全家', amount_expr: '50', category: '飲料', custom: { 支付方式: '街口', 消費地點: '全家' } }], { fields: [pay, place] })
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.custom_data]), [['咖啡', 50, { 'f-pay': '街口支付', 'f-place': '全家' }]])
+  assert.equal(['飲料', ...listFieldValues(r.expenses[0].custom_data, [pay, place])].join(' · '), '飲料 · 街口支付 · 全家')
 })
 
 let fail = 0
