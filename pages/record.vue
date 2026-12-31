@@ -1,7 +1,7 @@
 <template>
   <div class="record-screen">
     <div class="record-header">
-      <div class="record-title">{{ isFieldMode ? '新增欄位' : '當前紀錄' }}</div>
+      <div class="record-title">{{ isFieldMode ? '新增欄位' : isRecurringMode ? '新增固定支出' : '當前紀錄' }}</div>
     </div>
 
     <div class="record-body">
@@ -31,6 +31,36 @@
         </div>
         <p class="field-card-note">建立後，記帳時 AI 會自動填入這個欄位，也能在紀錄頁的欄位設定調整。建立欄位不扣使用額度。</p>
       </template>
+      <!-- 對話建立固定支出：沿用同一張卡片版型，扣款日可直接調整，按 ✓ 才寫入 -->
+      <template v-else-if="isRecurringMode">
+        <div v-if="pendingRecurring?.length" class="field-card">
+          <div class="field-card-head">
+            <span>固定支出</span>
+            <span>每月自動記帳</span>
+          </div>
+          <div v-for="(p, i) in pendingRecurring" :key="i" class="field-card-row recurring-row">
+            <div class="field-card-info">
+              <span class="field-card-name">{{ p.draft.item }} · ${{ p.draft.amount.toLocaleString('en-US') }}</span>
+              <span class="field-card-sub">{{ proposalSubtitle(p.draft) }}</span>
+              <label class="recurring-day">
+                每月
+                <select v-model.number="p.draft.day_of_month" class="recurring-day-select" @change="p.dayMissing = false">
+                  <option v-for="d in 31" :key="d" :value="d">{{ d }} 號</option>
+                </select>
+                扣款
+                <span v-if="p.dayMissing" class="recurring-day-warn">請確認扣款日</span>
+              </label>
+            </div>
+            <button class="field-card-edit" aria-label="編輯固定支出" @click="recurringEditIndex = i">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <p class="field-card-note">建立後每月到了扣款日自動記一筆；本月扣款日已過則從下個月開始，扣款日就是今天會立即記一筆。可在紀錄頁的「固定支出」暫停或修改。</p>
+      </template>
       <RecordTable
         v-else
         :records="pendingRecords"
@@ -38,8 +68,8 @@
       />
     </div>
 
-    <div v-if="parseDegraded && !isFieldMode" class="quota-remaining-hint">AI 暫時無法使用，已用基本規則解析，請確認類別（本次不扣額度）</div>
-    <div v-if="quotaRemaining !== null && !isFieldMode" class="quota-remaining-hint">還剩 {{ quotaRemaining }} 次使用額度</div>
+    <div v-if="parseDegraded && !isProposalMode" class="quota-remaining-hint">AI 暫時無法使用，已用基本規則解析，請確認類別（本次不扣額度）</div>
+    <div v-if="quotaRemaining !== null && !isProposalMode" class="quota-remaining-hint">還剩 {{ quotaRemaining }} 次使用額度</div>
     <div class="action-bar">
       <div class="action-pill" :class="{ 'action-pill--full': mode === 'text' && !isConfirmMode }">
         <button class="action-side-btn" @click="handleCancel">
@@ -49,7 +79,7 @@
           </svg>
         </button>
 
-        <template v-if="!isConfirmMode && !isFieldMode">
+        <template v-if="!isConfirmMode && !isProposalMode">
           <button
             v-if="mode === 'voice'"
             class="action-center-btn"
@@ -88,8 +118,8 @@
 
         <button
           class="action-side-btn action-confirm"
-          :class="{ disabled: isFieldMode ? !pendingFieldDraft : pendingRecords.length === 0 }"
-          @click="isFieldMode ? confirmField() : confirmRecord()"
+          :class="{ disabled: isFieldMode ? !pendingFieldDraft : isRecurringMode ? !pendingRecurring?.length : pendingRecords.length === 0 }"
+          @click="isFieldMode ? confirmField() : isRecurringMode ? confirmRecurring() : confirmRecord()"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <polyline points="20 6 9 17 4 12" />
@@ -104,6 +134,14 @@
       @close="editVisible = false"
       @save="saveEdit"
       @delete="deleteFromEdit"
+    />
+
+    <RecurringEditor
+      :visible="recurringEditIndex !== null"
+      title="編輯固定支出"
+      :initial="recurringEditIndex !== null ? pendingRecurring?.[recurringEditIndex]?.draft : null"
+      @close="recurringEditIndex = null"
+      @save="saveRecurringDraft"
     />
 
     <CustomFieldEditor
@@ -128,6 +166,8 @@
 
 <script setup lang="ts">
 import type { BudgetRecord, CustomFieldDraft, EntryMode } from '~/types'
+import type { RecurringDraft } from '~/constants/recurring'
+import { liveCustomData } from '~/constants/customFields'
 import { isComposingEnter } from '~/utils/keyboard'
 import { dateToCreatedAt, localDateKey } from '~/constants/entryDate'
 
@@ -136,7 +176,26 @@ definePageMeta({ layout: 'bare' })
 const route = useRoute()
 const supabase = useSupabaseClient()
 const user = useSupabaseUser()
-const { pendingRecords, parseDegraded, addRecord, removeRecord, updateRecord, clearRecords, parseTextEntry, parseTextEntryAI } = useRecords()
+const { pendingRecords, parseDegraded, addRecord, removeRecord, updateRecord, clearRecords, parseTextEntry, parseInput } = useRecords()
+
+/**
+ * 解析並加入當前紀錄；固定支出語句改進確認卡片、不支援的週期只提示
+ * 回傳 true＝已交給固定支出流程，呼叫端不再扣額度
+ */
+const addFromText = async (text: string): Promise<boolean> => {
+  const outcome = await parseInput(text)
+  if (outcome.kind === 'records') {
+    for (const r of outcome.records) addRecord(r)
+    return false
+  }
+  const message = handleRecurringOutcome(outcome, route.fullPath)
+  if (message) {
+    saveError.value = message
+    setTimeout(() => { saveError.value = '' }, 6000)
+  }
+  else if (!parseDegraded.value) await incrementQuota()
+  return true
+}
 const hasNotification = useState('hasNotification', () => false)
 const { checkQuota, incrementQuota } = useQuota()
 const quotaModalReason = ref<'quota' | 'expired' | null>(null)
@@ -150,6 +209,9 @@ const refreshRemaining = async () => {
 const mode = computed<EntryMode>(() => (route.query.mode as EntryMode) || 'text')
 const isConfirmMode = computed(() => route.query.mode === 'confirm')
 const isFieldMode = computed(() => route.query.mode === 'field')
+const isRecurringMode = computed(() => route.query.mode === 'recurring')
+// 提案確認頁（新增欄位、新增固定支出）：不顯示輸入列與額度提示
+const isProposalMode = computed(() => isFieldMode.value || isRecurringMode.value)
 const textInput = ref<HTMLInputElement | null>(null)
 const editVisible = ref(false)
 const editingIndex = ref(-1)
@@ -165,7 +227,7 @@ const { isListening, interimTranscript, startVoice, stopVoice, toggleVoice } = u
       return
     }
     try {
-      for (const r of await parseTextEntryAI(text)) addRecord(r)
+      if (await addFromText(text)) return
       if (!parseDegraded.value) await incrementQuota()
       await refreshRemaining()
     }
@@ -208,7 +270,55 @@ const confirmField = async () => {
   navigateTo('/')
 }
 
+// ── 新增固定支出確認（對話建立的提案） ────────────────────────────────────────
+const { pendingRecurring, recurringFrom, recurringToast, create: createRecurring, handleRecurringOutcome } = useRecurringExpenses()
+const recurringEditIndex = ref<number | null>(null)
+
+const proposalSubtitle = (d: RecurringDraft) => {
+  const data = liveCustomData(d.custom_data, customFields.value)
+  return [d.category, ...customFields.value.filter(f => data[f.id]).map(f => data[f.id])].join(' · ')
+}
+
+const saveRecurringDraft = (draft: RecurringDraft) => {
+  const i = recurringEditIndex.value
+  if (i !== null && pendingRecurring.value?.[i]) {
+    // 在表單改過扣款日也算確認過
+    pendingRecurring.value[i] = { draft, dayMissing: pendingRecurring.value[i].dayMissing && draft.day_of_month === pendingRecurring.value[i].draft.day_of_month }
+  }
+  recurringEditIndex.value = null
+}
+
+const confirmRecurring = async () => {
+  const list = pendingRecurring.value
+  if (!list?.length) return
+  isSaving.value = true
+  const created: string[] = []
+  let charged = 0
+  for (const p of [...list]) {
+    const r = await createRecurring(p.draft)
+    if (!r.ok) {
+      isSaving.value = false
+      // 已建立的移出清單，留下失敗的讓使用者修改後再按 ✓
+      pendingRecurring.value = list.slice(created.length)
+      saveError.value = r.message
+      setTimeout(() => { saveError.value = '' }, 5000)
+      return
+    }
+    created.push(`「${p.draft.item}」（每月 ${p.draft.day_of_month} 號）`)
+    charged += r.charged ?? 0
+  }
+  isSaving.value = false
+  recurringToast.value = `已新增固定支出${created.join('、')}${charged ? `，今天已自動記錄 ${charged} 筆` : ''}`
+  pendingRecurring.value = null
+  navigateTo(recurringFrom.value || '/')
+}
+
 onMounted(async () => {
+  if (isRecurringMode.value) {
+    if (!pendingRecurring.value?.length) return navigateTo('/')
+    await loadCustomFields()
+    return
+  }
   if (isFieldMode.value) {
     // 重新整理後提案已遺失 → 回首頁
     if (!pendingFieldDraft.value) return navigateTo('/')
@@ -234,7 +344,7 @@ const handleTextEnter = async (e: KeyboardEvent) => {
   }
   input.value = ''
   try {
-    for (const r of await parseTextEntryAI(val)) addRecord(r)
+    if (await addFromText(val)) return
     if (!parseDegraded.value) await incrementQuota()
     await refreshRemaining()
   }
@@ -264,7 +374,7 @@ const handleTextAdd = async () => {
   input.value = ''
   input.focus()
   try {
-    for (const r of await parseTextEntryAI(val)) addRecord(r)
+    if (await addFromText(val)) return
     if (!parseDegraded.value) await incrementQuota()
     await refreshRemaining()
   }
@@ -296,7 +406,11 @@ const deleteFromEdit = () => {
 }
 
 const handleCancel = () => {
-  if (isFieldMode.value) {
+  if (isRecurringMode.value) {
+    pendingRecurring.value = null
+    navigateTo(recurringFrom.value || '/')
+  }
+  else if (isFieldMode.value) {
     pendingFieldDraft.value = null
     navigateTo('/')
   }
@@ -578,7 +692,10 @@ const confirmRecord = async () => {
   padding: 10px 20px;
   border-radius: var(--radius-lg);
   width: max-content;
-  max-width: calc(100% - 48px);
+  /* fixed 定位以視窗為準：寬度上限同主容器（430px − 左右各 24px），長句自動換行 */
+  max-width: min(calc(100vw - 48px), 382px);
+  white-space: normal;
+  overflow-wrap: anywhere;
   text-align: center;
   line-height: 1.6;
   z-index: 20;
@@ -661,6 +778,37 @@ const confirmRecord = async () => {
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-accent);
   font-size: var(--size-label);
+  color: var(--accent);
+}
+
+.recurring-row {
+  align-items: flex-start;
+}
+
+.recurring-day {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: var(--size-label);
+  color: var(--text-soft);
+}
+
+.recurring-day-select {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1.5px solid var(--border-accent);
+  border-radius: var(--radius-md);
+  background: white;
+  font-family: 'Noto Sans TC', sans-serif;
+  font-size: var(--size-input);
+  color: var(--text);
+  outline: none;
+}
+
+.recurring-day-warn {
+  font-weight: 500;
   color: var(--accent);
 }
 

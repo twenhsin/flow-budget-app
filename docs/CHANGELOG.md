@@ -1,5 +1,26 @@
 # Filo 開發進度紀錄
 
+## 2026-12-31
+
+### 固定支出 Phase 2：對話建立、輸入框輪播統一、錯誤提示框寬度
+- **錯誤提示框超出主畫面**：首頁、確認頁、紀錄頁的紅色提示框原本 `max-width: calc(100% - 48px)`，但 fixed 定位以視窗為準，桌機上會超出 430px 主容器 → 改為 `min(calc(100vw - 48px), 382px)` 並允許換行
+- **對話建立固定支出**：
+  - `constants/recurring.ts` 新增 `detectRecurringIntent()`：每月、每個月、月繳…＋扣款日（阿拉伯／中文數字）；每年、每週、每天、每季、每兩個月等回傳 unsupported（「每日C」例外）
+  - `parse-entry`：每月語句去掉週期與扣款日後照常解析，回傳 `recurring: { status: 'proposal', day_of_month, day_missing }`；不支援的週期不呼叫 AI，回傳 `rejected` 與固定訊息
+  - `useRecords` 新增 `parseInput()`，首頁、確認頁、紀錄頁三個輸入入口共用；API 失敗時本機備援同樣認得週期語句
+  - 確認頁新增 `mode=recurring` 確認卡片：品項、金額、類別、欄位值、可直接調整的扣款日；缺扣款日時預設今天並標示「請確認扣款日」；按 ✓ 才建立，套用 Phase 1 的首月與立即入帳規則，完成後回到原頁並提示
+  - 表單抽成 `components/RecurringEditor.vue`，管理彈窗與確認卡片共用
+  - 額度：固定支出提案比照記帳扣 1 次（解析有呼叫 AI）；不支援的週期不扣
+- **輪播提示統一**：新增 `composables/useHintRotation.ts`，首頁與紀錄頁底部輸入框共用；紀錄 Tab 清單新增「試試固定支出：每月 5 號 Netflix 390」
+- **記帳 prompt**：單選自由值規則補支付方式範例（「房租 15000 轉帳」→ 支付方式「轉帳」）。實測原本一般記帳也會漏掉選項外的支付方式
+- **工作區修復**：`scripts/eval/harness/stub-supabase.mjs` 被改名成 ` .mjs`（內容相同），測試工具找不到檔案 → 改回原名
+- **測試**：
+  - `recurring.test` 新增 4 項，共 17/17（每月語句與中文數字、缺扣款日、不支援的週期、一般記帳不受影響）
+  - `parse-entry.test` 新增 4 項，共 24/24（Netflix 提案且 AI 只看到去掉週期的句子、worldgym 缺日與降級、每年直接攔截不呼叫 AI、一般記帳不帶 recurring）
+  - `custom-fields.test` 34/34（輪播清單多 1 句）；`query-fields.test` 19/19、`query-reasoning.test` 26/26、等價比對 0 不一致
+  - `parse-entry.eval` 新增 5 題（每月 5 號 Netflix、每個月 1 號房租轉帳、每月 worldgym、每年 google drive、午餐悠遊卡），真實 GPT 37/37 連續兩輪
+- **檢查**：寫死值掃描違規數不變；`npm run build` 通過；`nuxi typecheck` 維持既有 16 個錯誤
+
 ## 2026-12-30
 
 ### 固定支出 Phase 1：資料表、紀錄頁管理、自動入帳

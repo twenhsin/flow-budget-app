@@ -147,3 +147,52 @@ export async function runRecurringCharges(opts: {
   }
   return { charged, failed }
 }
+
+// ─── 對話建立固定支出（Phase 2） ──────────────────────────────────────────────
+
+/** 目前只支援每月；每年、每週等週期一律攔截（不可硬塞成每月） */
+export const RECURRING_UNSUPPORTED_MESSAGE = '目前固定支出只支援「每月」週期，每年、每週等週期還不支援。可以先用一般記帳記下這筆，或改設為每月固定支出。'
+
+// 每月：每月、每個月、每一個月、月繳、月扣（「每月固定」也算）
+const MONTHLY_RE = /每一?個?月(?:固定)?(?:扣款|扣|繳)?|月繳|月扣/g
+// 尚未支援的週期（「每日C」是果汁品牌，不算）
+const UNSUPPORTED_RE = /每一?(?:年|週|周|星期|禮拜|天|季)|每日(?![Cc])|每(?:兩|二|三|半)個?(?:月|年)|隔月|年繳|年費|季繳|週繳/
+const CN_DIGITS: Record<string, number> = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+const DAY_RE = /([0-9０-９]{1,2}|[一二三四五六七八九十廿]{1,3})\s*(?:號|日)/
+
+/** 中文數字 1～31（十五、二十、廿五、三十一） */
+function cnNumber(s: string): number | null {
+  if (/^[0-9０-９]+$/.test(s)) return Number(s.replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0)))
+  const t = s.replace('廿', '二十')
+  const m = t.match(/^([一二三]?)(十?)([一二三四五六七八九]?)$/)
+  if (!m || (!m[2] && (m[1] || !m[3]))) return null
+  return (m[2] ? (m[1] ? CN_DIGITS[m[1]] : 1) * 10 : 0) + (m[3] ? CN_DIGITS[m[3]] : 0)
+}
+
+export type RecurringIntent =
+  | { kind: 'none' }
+  | { kind: 'unsupported' }
+  /** day 為 null：只說「每月」沒說幾號，確認卡片要請使用者確認扣款日 */
+  | { kind: 'monthly'; day: number | null; rest: string }
+
+/**
+ * 偵測固定支出語句（確定性，不經 AI）：
+ * 「每月 5 號 Netflix 390」→ monthly 5，rest「Netflix 390」；「每月worldgym 1299」→ monthly null；「每年 12 月…」→ unsupported
+ * rest 是去掉週期與扣款日後的句子，交給一般記帳解析取出品項、金額、類別與自訂欄位
+ */
+export function detectRecurringIntent(text: string): RecurringIntent {
+  if (UNSUPPORTED_RE.test(text)) return { kind: 'unsupported' }
+  if (!new RegExp(MONTHLY_RE.source).test(text)) return { kind: 'none' }
+  let rest = text.replace(MONTHLY_RE, ' ')
+  let day: number | null = null
+  const m = rest.match(DAY_RE)
+  if (m) {
+    const n = cnNumber(m[1])
+    if (n !== null && n >= 1 && n <= 31) {
+      day = n
+      rest = rest.replace(m[0], ' ')
+    }
+  }
+  rest = rest.replace(/^[\s,，、:：的]+|[\s,，、:：]+$/g, '').replace(/\s+/g, ' ')
+  return { kind: 'monthly', day, rest }
+}

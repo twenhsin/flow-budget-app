@@ -43,78 +43,24 @@
         <button type="button" class="rem-close" @click="$emit('close')">完成</button>
       </div>
 
-      <!-- 新增／編輯 -->
-      <Transition name="modal">
-        <div v-if="editorVisible" class="rem-overlay rem-overlay--editor" @click.self="editorVisible = false">
-          <div class="rem-modal">
-            <div class="rem-title rem-title--editor">{{ editing ? '編輯固定支出' : '新增固定支出' }}</div>
-
-            <div class="rem-field">
-              <label>品項</label>
-              <input v-model="form.item" class="rem-input" type="text" :maxlength="RECURRING_ITEM_MAX" placeholder="例：Netflix">
-            </div>
-            <div class="rem-field-row">
-              <div class="rem-field">
-                <label>金額</label>
-                <input v-model.number="form.amount" class="rem-input" type="number" inputmode="numeric" min="1" placeholder="390">
-              </div>
-              <div class="rem-field">
-                <label>每月扣款日</label>
-                <select v-model.number="form.day_of_month" class="rem-input">
-                  <option v-for="d in 31" :key="d" :value="d">{{ d }} 號</option>
-                </select>
-              </div>
-            </div>
-            <div class="rem-field">
-              <label>類別</label>
-              <select v-model="form.category" class="rem-input">
-                <option v-for="c in categoryNames()" :key="c" :value="c">{{ c }}</option>
-              </select>
-            </div>
-
-            <!-- 自訂欄位預設值：單選＝常用選項＋自由輸入，文字欄位直接輸入 -->
-            <div v-for="f in customFields" :key="f.id" class="rem-field">
-              <label>{{ f.name }}</label>
-              <div v-if="f.field_type === 'select'" class="rem-pills">
-                <button
-                  v-for="opt in f.options"
-                  :key="opt"
-                  type="button"
-                  class="rem-pill"
-                  :class="{ active: form.custom_data[f.id] === opt }"
-                  @click="form.custom_data[f.id] = form.custom_data[f.id] === opt ? '' : opt"
-                >
-                  {{ opt }}
-                </button>
-              </div>
-              <input
-                v-if="f.field_type === 'select'"
-                class="rem-input rem-input--free"
-                type="text"
-                :maxlength="FIELD_VALUE_MAX"
-                :value="f.options.includes(form.custom_data[f.id] ?? '') ? '' : form.custom_data[f.id]"
-                placeholder="其他（可自由輸入）…"
-                @input="form.custom_data[f.id] = ($event.target as HTMLInputElement).value"
-              >
-              <input v-else v-model="form.custom_data[f.id]" class="rem-input" type="text" :maxlength="FIELD_VALUE_MAX" :placeholder="`輸入${f.name}`">
-            </div>
-
-            <div v-if="editorError" class="rem-error">{{ editorError }}</div>
-            <div class="rem-actions">
-              <button type="button" class="rem-cancel" @click="editorVisible = false">取消</button>
-              <button type="button" class="rem-confirm" :disabled="busy" @click="saveEditor">{{ editing ? '儲存' : '建立' }}</button>
-            </div>
-          </div>
-        </div>
-      </Transition>
+      <RecurringEditor
+        :visible="editorVisible"
+        :title="editing ? '編輯固定支出' : '新增固定支出'"
+        :initial="editing"
+        :confirm-label="editing ? '儲存' : '建立'"
+        :saving="busy"
+        :server-error="editorError"
+        @close="editorVisible = false"
+        @save="saveEditor"
+      />
     </div>
   </Transition>
 </template>
 
 <script setup lang="ts">
 import { Pencil, Trash2 } from 'lucide-vue-next'
-import { FIELD_VALUE_MAX, listFieldValues } from '~/constants/customFields'
-import { RECURRING_ITEM_MAX, recurringSummary, type RecurringRule } from '~/constants/recurring'
+import { listFieldValues } from '~/constants/customFields'
+import { recurringSummary, type RecurringDraft, type RecurringRule } from '~/constants/recurring'
 
 /**
  * 紀錄頁「固定支出」管理彈窗（Phase 1）：新增、編輯、刪除、啟用／暫停
@@ -124,7 +70,7 @@ const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 
 const user = useSupabaseUser()
-const { rules, activeCount, categoryNames, load, create, update, setActive, remove } = useRecurringExpenses()
+const { rules, activeCount, load, create, update, setActive, remove } = useRecurringExpenses()
 const { customFields, load: loadCustomFields } = useCustomFields()
 
 watch(() => props.visible, (v) => {
@@ -161,28 +107,19 @@ const removeRule = async (r: RecurringRule) => {
   if (await run(() => remove(r.id))) confirmDeleteId.value = null
 }
 
-// ── 新增／編輯 ──────────────────────────────────────────────────────────────
+// ── 新增／編輯（表單在 RecurringEditor） ─────────────────────────────────────
 const editorVisible = ref(false)
 const editing = ref<RecurringRule | null>(null)
 const editorError = ref('')
-const form = reactive<{ item: string; amount: number | null; category: string; day_of_month: number; custom_data: Record<string, string> }>({
-  item: '', amount: null, category: '', day_of_month: 1, custom_data: {},
-})
 
 const openEditor = (r: RecurringRule | null) => {
   editing.value = r
   editorError.value = ''
-  form.item = r?.item ?? ''
-  form.amount = r?.amount ?? null
-  form.category = r?.category ?? categoryNames()[0] ?? ''
-  form.day_of_month = r?.day_of_month ?? new Date().getDate()
-  form.custom_data = { ...(r?.custom_data ?? {}) }
   editorVisible.value = true
 }
 
-const saveEditor = async () => {
+const saveEditor = async (draft: RecurringDraft) => {
   busy.value = true
-  const draft = { item: form.item, amount: form.amount ?? 0, category: form.category, day_of_month: form.day_of_month, custom_data: form.custom_data }
   const r = editing.value ? await update(editing.value.id, draft) : await create(draft)
   busy.value = false
   if (!r.ok) {
@@ -207,10 +144,6 @@ const saveEditor = async () => {
   padding: 24px;
 }
 
-.rem-overlay--editor {
-  z-index: 400;
-}
-
 .rem-modal {
   background: var(--surface-solid);
   border-radius: var(--radius-lg);
@@ -233,10 +166,6 @@ const saveEditor = async () => {
   font-size: var(--size-body);
   font-weight: 500;
   color: var(--text);
-}
-
-.rem-title--editor {
-  margin-bottom: 16px;
 }
 
 .rem-count {
@@ -428,111 +357,6 @@ const saveEditor = async () => {
   font-size: var(--size-body);
   color: white;
   cursor: pointer;
-}
-
-/* 編輯表單（同 CustomFieldEditor） */
-.rem-field {
-  margin-bottom: 16px;
-  min-width: 0;
-}
-
-.rem-field-row {
-  display: flex;
-  gap: 12px;
-}
-
-.rem-field-row .rem-field {
-  flex: 1;
-}
-
-.rem-field label {
-  display: block;
-  font-size: var(--size-label);
-  color: var(--text-soft);
-  margin-bottom: 8px;
-  letter-spacing: 0.05em;
-}
-
-.rem-input {
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 10px 14px;
-  border: 1.5px solid var(--border);
-  border-radius: var(--radius-md);
-  background: white;
-  font-family: 'Noto Sans TC', sans-serif;
-  font-size: var(--size-input);
-  color: var(--text);
-  outline: none;
-  box-sizing: border-box;
-  transition: border-color 0.2s;
-}
-
-.rem-input:focus {
-  border-color: var(--accent);
-}
-
-.rem-input--free {
-  margin-top: 8px;
-  padding: 8px 14px;
-  border-style: dashed;
-}
-
-.rem-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.rem-pill {
-  padding: 6px 16px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-accent);
-  background: white;
-  font-family: 'Noto Sans TC', sans-serif;
-  font-size: var(--size-label);
-  color: var(--accent);
-  cursor: pointer;
-  transition: all 0.18s;
-}
-
-.rem-pill.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: white;
-}
-
-.rem-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.rem-cancel,
-.rem-confirm {
-  flex: 1;
-  padding: 10px;
-  border-radius: var(--radius-pill);
-  border: none;
-  font-family: 'Noto Sans TC', sans-serif;
-  font-size: var(--size-body);
-  cursor: pointer;
-  transition: all 0.18s;
-}
-
-.rem-cancel {
-  background: var(--border);
-  color: var(--text);
-}
-
-.rem-confirm {
-  background: var(--accent);
-  color: white;
-}
-
-.rem-confirm:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 .modal-enter-active,

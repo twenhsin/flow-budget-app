@@ -32,14 +32,11 @@
             :aria-label="hintText"
             :disabled="isQuerying"
             enterkeyhint="done"
-            @focus="isFocused = true"
-            @blur="isFocused = false"
-            @compositionstart="isComposing = true"
-            @compositionend="isComposing = false"
+            v-on="inputEvents"
             @keydown.enter="!isComposingEnter($event) && handleSubmit()"
           >
           <Transition name="hint-fade" mode="out-in">
-            <span v-if="showHint" :key="hintText" class="input-hint" aria-hidden="true">{{ hintText }}</span>
+            <span v-if="showHint" :key="isQuerying ? 'querying' : hintText" class="input-hint" aria-hidden="true">{{ isQuerying ? 'AI 分析中...' : hintText }}</span>
           </Transition>
         </div>
         <button class="add-btn" :disabled="!inputValue.trim() || isQuerying" @click="handleSubmit">
@@ -94,7 +91,8 @@ import { buildInputHints } from '~/constants/inputHints'
 definePageMeta({ layout: 'default' })
 
 const user = useSupabaseUser()
-const { clearRecords, addRecord, parseTextEntry, parseTextEntryAI, parseDegraded } = useRecords()
+const { clearRecords, addRecord, parseTextEntry, parseInput, parseDegraded } = useRecords()
+const { handleRecurringOutcome, recurringToast } = useRecurringExpenses()
 const { categories } = useUserCategories()
 const { checkQuota, incrementQuota } = useQuota()
 const { customFields, load: loadCustomFields, proposeField, applyFieldCommand, pendingFieldDraft, fieldToast } = useCustomFields()
@@ -117,6 +115,10 @@ onMounted(async () => {
   if (fieldToast.value) {
     showToast(fieldToast.value)
     fieldToast.value = ''
+  }
+  if (recurringToast.value) {
+    showToast(recurringToast.value)
+    recurringToast.value = ''
   }
 })
 
@@ -142,30 +144,9 @@ const queryError = ref('')
 const showSuccessToast = ref(false)
 const successToastMsg = ref('')
 
-// 輸入框輪播提示：依 Tab 與現存自訂欄位組裝（欄位增刪後 computed 自動更新）
-const HINT_INTERVAL_MS = 3500
-const isFocused = ref(false)
-const isComposing = ref(false)
-const hintIndex = ref(0)
+// 輸入框輪播提示：依 Tab 與現存自訂欄位組裝（切換 Tab、增刪欄位時從第一句重新開始；查詢中暫停）
 const inputHints = computed(() => buildInputHints(activeTab.value, customFields.value))
-const hintText = computed(() => isQuerying.value ? 'AI 分析中...' : inputHints.value[hintIndex.value % inputHints.value.length])
-const showHint = computed(() => !inputValue.value && !isComposing.value)
-// 聚焦、已有文字、組字中或查詢中都停止輪播，避免干擾打字與輸入法
-const hintPaused = computed(() => isFocused.value || inputValue.value.trim().length > 0 || isComposing.value || isQuerying.value)
-let hintTimer: ReturnType<typeof setInterval> | undefined
-
-const restartHintRotation = () => {
-  clearInterval(hintTimer)
-  hintTimer = undefined
-  if (hintPaused.value) return
-  hintTimer = setInterval(() => { hintIndex.value = (hintIndex.value + 1) % inputHints.value.length }, HINT_INTERVAL_MS)
-}
-
-// 切換 Tab 從第一句開始
-watch(activeTab, () => { hintIndex.value = 0 })
-watch([hintPaused, activeTab], restartHintRotation)
-onMounted(restartHintRotation)
-onUnmounted(() => clearInterval(hintTimer))
+const { hintText, showHint, inputEvents } = useHintRotation(inputHints, inputValue, isQuerying)
 
 const showToast = (msg: string) => {
   successToastMsg.value = msg
@@ -255,7 +236,15 @@ const handleSubmit = async () => {
     inputValue.value = ''
     clearRecords()
     try {
-      for (const r of await parseTextEntryAI(val)) addRecord(r)
+      const outcome = await parseInput(val)
+      // 固定支出：提案進確認卡片（解析有呼叫 AI，比照記帳扣 1 次）；不支援的週期只提示、不扣額度
+      if (outcome.kind !== 'records') {
+        const message = handleRecurringOutcome(outcome, '/')
+        if (message) showQueryError(message, 6000)
+        else if (!parseDegraded.value) await incrementQuota()
+        return
+      }
+      for (const r of outcome.records) addRecord(r)
       // 整批解析只扣 1 次額度（與 record.vue／records.vue 一致；原本首頁記帳漏扣）；AI 不可用的降級解析不扣
       if (!parseDegraded.value) await incrementQuota()
     }
@@ -641,7 +630,10 @@ const goCamera = () => {
   padding: 10px 20px;
   border-radius: var(--radius-lg);
   width: max-content;
-  max-width: calc(100% - 48px);
+  /* fixed 定位以視窗為準：寬度上限同主容器（430px − 左右各 24px），長句自動換行 */
+  max-width: min(calc(100vw - 48px), 382px);
+  white-space: normal;
+  overflow-wrap: anywhere;
   text-align: center;
   line-height: 1.6;
   z-index: 20;

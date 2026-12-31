@@ -86,6 +86,7 @@
    - 首頁模糊意圖提問（`pages/index.vue` `.intent-card`）：遮罩 `var(--overlay)`、卡片 `var(--surface-solid)`＋`var(--radius-lg)`、問句 `var(--size-body)`；左鈕「重新輸入消費」為 accent 外框 pill，右鈕「前往新增欄位」為 accent 實心 pill。
 
 6. **輸入提示與日期**：
+   - 輪播邏輯在 `composables/useHintRotation.ts`，首頁（`.input-hint`）與紀錄頁底部輸入框（`.bar-hint`）共用，紀錄頁使用首頁紀錄 Tab 同一份清單。
    - 首頁輪播提示（`pages/index.vue` `.input-hint`）：疊在輸入框上的文字（原生 placeholder 無法淡入淡出），`var(--size-body)`、`var(--text-soft)`、字重 300、行高 1.3，最多兩行（375px 一行約 13 字）。每 3.5 秒切換，`opacity var(--duration-slow)` 淡出再淡入；聚焦、已有文字、輸入法組字中或查詢中停止輪播；`prefers-reduced-motion` 時不做過渡。句子由 `constants/inputHints.ts` 依 Tab 與現存自訂欄位組裝。
    - 確認頁（`components/RecordTable.vue`）：整批都不是今天時，資訊區日期改為 `2026-12-29（昨天）`，`var(--accent)`、字重 500；多筆日期不同時，非今天的那幾筆在類別下方加一行 `var(--size-label)` accent 日期，點擊開啟編輯面板。
    - 編輯面板（`EditSheet.vue`）「消費日期」：原生 `<input type="date">`，沿用 `.edit-field input` 樣式（16px），最小高度 44px、文字靠左，不可選未來日期。
@@ -94,7 +95,10 @@
    - 紀錄頁頂部入口（`pages/records.vue` `.recurring-btn`）：放在總金額右側、欄位設定按鈕左邊；28px 高 pill、`1px solid var(--border-accent)`、透明底、`var(--size-label)`，Lucide `Repeat` 14px＋「固定支出」，有啟用中規則時加數量「固定支出 (2)」並改為 `var(--accent)` 字色。
    - 管理彈窗（`components/RecurringExpensesModal.vue`）：沿用自訂欄位彈窗規格（遮罩 `var(--overlay)`＋`blur(4px)`、`var(--surface-solid)`、`var(--radius-lg)`、`var(--shadow-modal)`、最大寬度 382px）。每列為摘要「Netflix · $390 · 每月 5 號」＋第二行類別與欄位值、啟用開關（`component.toggle`）、編輯與刪除圖示；暫停的規則摘要改為 `var(--text-soft)`、第二行顯示「已暫停」。刪除二次確認在列內展開。
    - 新增／編輯表單疊在管理彈窗上（z-index 400）：品項、金額與每月扣款日（同一列）、類別（原生 `select`），自訂欄位比照編輯面板（單選 pill＋自由輸入框、文字欄位輸入框），輸入框一律 16px、最小高度 44px。
+   - 對話建立的確認卡片（`pages/record.vue?mode=recurring`）：沿用「新增欄位」確認卡片版型，每列為「品項 · $金額」、第二行類別與欄位值、第三行「每月 [N 號 ▾] 扣款」（原生 `select`，16px）；缺扣款日時後方加 `var(--accent)` 字重 500 的「請確認扣款日」，調整後消失。卡片右側編輯圖示開啟 `RecurringEditor.vue`（與管理彈窗共用的表單）。
    - 自動入帳的消費在紀錄頁與查詢結果頁第二行最後加 ` · ↻`（`recordSubtitle()` 第 4 個參數），沿用第二行的 `var(--text-soft)`，不影響右側金額。
+
+8. **錯誤提示框（`fixed` 定位）**：`.query-error-toast`（首頁）、`.save-error-toast`（確認頁）、`.parse-error-toast`（紀錄頁）的寬度上限一律 `min(calc(100vw - 48px), 382px)`，等於主容器 430px 左右各留 24px；`white-space: normal`＋`overflow-wrap: anywhere` 讓長句換行。fixed 定位以視窗為準，只寫 `calc(100% - 48px)` 在桌機會超出主畫面。
 
 ---
 
@@ -124,6 +128,7 @@
 ---
 
 ## 修訂紀錄（Revision Log）
+- **2026-12-31**：第三節第 6、7 點補輪播共用與固定支出確認卡片；新增第 8 點錯誤提示框寬度上限（修正在桌機超出主畫面）。
 - **2026-12-30**：第三節新增第 7 點「固定支出」：紀錄頁入口按鈕、管理彈窗與編輯表單、自動入帳紀錄的 ↻ 標記。
 - **2026-12-30**：第三節查詢結果頁規格新增明細第二行（`.item-cat`）與紀錄頁共用欄位外顯規則、單行截斷。
 - **2026-12-30**：第三節第 5 點新增編輯面板單選欄位的自由輸入框與「列表隱藏」標籤。

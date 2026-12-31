@@ -82,6 +82,13 @@ const CASES = [
   { q: '今日早餐60', exactItem: true, days: [0], expect: [['早餐', 60, '餐飲']] },
   { q: '昨天咖啡100 今天午餐120', exactItem: true, days: [1, 0], expect: [['咖啡', 100, '飲料'], ['午餐', 120, '餐飲']] },
   { q: '昨天晚餐吃火鍋 680', days: [1], expect: [['火鍋', 680, '餐飲']] },
+  // 固定支出：每月語句回傳提案（扣款日由程式判斷），每年／每週直接攔截
+  { q: '每月 5 號 Netflix 390', recurring: { day: 5 }, expect: [['Netflix', 390, '休閒']] },
+  { q: '每個月 1 號房租 15000 轉帳', exactItem: true, recurring: { day: 1 }, expect: [['房租', 15000, '居住', { 'f-pay': '轉帳' }]] },
+  { q: '每月worldgym 1299', recurring: { day: null }, expect: [['worldgym', 1299]] },
+  // 與 prompt 範例不同的支付方式自由值（不在選項中）
+  { q: '午餐 120 悠遊卡', exactItem: true, expect: [['午餐', 120, '餐飲', { 'f-pay': '悠遊卡' }]] },
+  { q: '每年 12 月 google drive 3600', rejected: true, expect: [] },
 ]
 
 const out = s => process.stdout.write(s + '\n')
@@ -102,13 +109,21 @@ const DATE_WORD_RE = /大前天|前天|前日|昨天|昨日|今天|今日/
 
 function check(c, r) {
   const errs = []
+  if (c.rejected) {
+    if (r.recurring?.status !== 'rejected') errs.push(`應攔截不支援的週期，實得 ${JSON.stringify(r.recurring)}`)
+  }
+  else if (c.recurring) {
+    const want = { status: 'proposal', day_of_month: c.recurring.day, day_missing: c.recurring.day === null }
+    if (JSON.stringify(r.recurring) !== JSON.stringify(want)) errs.push(`recurring=${JSON.stringify(r.recurring)}（預期 ${JSON.stringify(want)}）`)
+  }
+  else if (r.recurring) errs.push(`一般記帳不應帶 recurring：${JSON.stringify(r.recurring)}`)
   const got = r.expenses ?? []
   if (got.length !== c.expect.length) errs.push(`筆數=${got.length}（預期 ${c.expect.length}）`)
   c.expect.forEach(([name, amount, category, custom = {}], i) => {
     const e = got[i]
     if (!e) return
     if (JSON.stringify(sortKeys(e.custom_data ?? {})) !== JSON.stringify(sortKeys(custom))) errs.push(`第 ${i + 1} 筆欄位=${JSON.stringify(e.custom_data)}（預期 ${JSON.stringify(custom)}）`)
-    if (c.exactItem ? e.item !== name : !e.item.includes(name)) errs.push(`第 ${i + 1} 筆品項=${e.item}（預期${c.exactItem ? '' : '包含 '}${name}）`)
+    if (c.exactItem ? e.item !== name : !e.item.toLowerCase().includes(name.toLowerCase())) errs.push(`第 ${i + 1} 筆品項=${e.item}（預期${c.exactItem ? '' : '包含 '}${name}）`)
     if (e.amount !== amount) errs.push(`第 ${i + 1} 筆金額=${e.amount}（預期 ${amount}）`)
     if (category && e.category !== category) errs.push(`第 ${i + 1} 筆類別=${e.category}（預期 ${category}）`)
     const date = shiftDate(today, -(c.days?.[i] ?? 0))

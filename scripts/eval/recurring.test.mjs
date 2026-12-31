@@ -2,7 +2,7 @@
 /**
  * 固定支出（週期性自動記帳）確定性測試：不連資料庫，以記憶體 store 模擬 expenses 唯一索引
  * 涵蓋：31 號遇小月對齊月底、同月防重複扣款（含多裝置、更新失敗重試）、新建規則已過扣款日不補扣、
- * 暫停與恢復、規則驗證、列表 ↻ 標記。
+ * 暫停與恢復、規則驗證、列表 ↻ 標記，以及 Phase 2 對話建立的週期語句偵測。
  *
  * 用法：TZ=UTC node --import ./scripts/eval/harness/register.mjs scripts/eval/recurring.test.mjs
  */
@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const imp = p => import(pathToFileURL(path.join(ROOT, p)).href)
-const { chargeDate, skipMonthIfPast, dueCharges, runRecurringCharges, checkRecurringDraft, recurringSummary } = await imp('constants/recurring.ts')
+const { chargeDate, skipMonthIfPast, dueCharges, runRecurringCharges, checkRecurringDraft, recurringSummary, detectRecurringIntent } = await imp('constants/recurring.ts')
 const { recordSubtitle } = await imp('constants/customFields.ts')
 
 const rule = (over = {}) => ({
@@ -179,6 +179,35 @@ test('列表顯示：摘要「Netflix · $390 · 每月 5 號」；自動入帳�
   assert.equal(recordSubtitle('娛樂', { 'f-pay': '刷卡' }, [pay], true), '娛樂 · 刷卡 · ↻')
   assert.equal(recordSubtitle('娛樂', {}, [pay], true), '娛樂 · ↻')
   assert.equal(recordSubtitle('娛樂', { 'f-pay': '刷卡' }, [pay]), '娛樂 · 刷卡')
+})
+
+test('對話建立：「每月 5 號 Netflix 390」等每月語句 → 扣款日與去掉週期後的句子', () => {
+  const cases = [
+    ['每月 5 號 Netflix 390', 5, 'Netflix 390'],
+    ['每個月 1 號房租 15000 轉帳', 1, '房租 15000 轉帳'],
+    ['每月5日電信費599', 5, '電信費599'],
+    ['每月十五號 保險 2000', 15, '保險 2000'],
+    ['每月廿五號 管理費 1500', 25, '管理費 1500'],
+    ['每月固定 3 號 電信費 599', 3, '電信費 599'],
+    ['Netflix 390 每月扣', null, 'Netflix 390'],
+    ['房租 15000 月繳', null, '房租 15000'],
+  ]
+  for (const [text, day, rest] of cases) assert.deepEqual(detectRecurringIntent(text), { kind: 'monthly', day, rest }, text)
+})
+
+test('對話建立：「每月worldgym 1299」沒說幾號 → day 為 null（確認卡片請使用者確認扣款日）；32 號不算扣款日', () => {
+  assert.deepEqual(detectRecurringIntent('每月worldgym 1299'), { kind: 'monthly', day: null, rest: 'worldgym 1299' })
+  assert.equal(detectRecurringIntent('每月 32 號 房租 15000').day, null)
+})
+
+test('對話建立：每年、每週、每天、每季、每兩個月等週期一律攔截，不可當成每月', () => {
+  for (const t of ['每年 12 月 google drive 3600', '每週三 健身 300', '每周 洗衣 100', '每星期一 便當 90', '每天 早餐 60', '每日 咖啡 50', '每季 保險 6000', '每兩個月 水費 800', '隔月 瓦斯 500', 'google drive 年費 3600']) {
+    assert.equal(detectRecurringIntent(t).kind, 'unsupported', t)
+  }
+})
+
+test('對話建立：一般記帳不受影響（「每日C」是果汁品牌，「月見咖啡」不是週期）', () => {
+  for (const t of ['午餐 150', '每日C 35', '月見咖啡 120', '昨天晚餐 250', '新增支付方式欄位']) assert.equal(detectRecurringIntent(t).kind, 'none', t)
 })
 
 let fail = 0

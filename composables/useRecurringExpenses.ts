@@ -16,8 +16,9 @@ import {
 } from '~/constants/recurring'
 import { dateToCreatedAt, localDateKey } from '~/constants/entryDate'
 import { CATEGORY_NAMES } from '~/constants/categories'
+import type { ParseOutcome, RecurringProposal } from '~/composables/useRecords'
 
-export type RecurringMutationResult = { ok: true } | { ok: false; message: string }
+export type RecurringMutationResult = { ok: true; charged?: number } | { ok: false; message: string }
 
 const COLUMNS = 'id, item, amount, category, day_of_month, custom_data, is_active, last_triggered_month, created_at'
 const SAVE_FAILED = '儲存失敗，請稍後再試。'
@@ -35,6 +36,25 @@ export function useRecurringExpenses() {
   const user = useSupabaseUser()
   const { categories } = useUserCategories()
   const { customFields, load: loadCustomFields } = useCustomFields()
+
+  // 對話建立（Phase 2）：待確認的提案、從哪一頁來（確認後回去）、回到該頁時顯示的提示
+  const pendingRecurring = useState<RecurringProposal[] | null>('pendingRecurring', () => null)
+  const recurringFrom = useState<string>('recurringFrom', () => '/')
+  const recurringToast = useState<string>('recurringToast', () => '')
+
+  /**
+   * 解析結果是固定支出時接手（一般消費由呼叫端處理）：
+   * 提案 → 進確認頁（/record?mode=recurring）並回傳 null；不支援的週期或無法建立 → 回傳提示訊息
+   */
+  const handleRecurringOutcome = (outcome: Exclude<ParseOutcome, { kind: 'records' }>, from: string): string | null => {
+    if (outcome.kind === 'recurring_rejected') return outcome.message
+    if (!outcome.proposals.length) return '請輸入固定支出的品項與金額，例如：每月 5 號 Netflix 390'
+    if (!user.value) return '登入後才能設定固定支出。'
+    pendingRecurring.value = outcome.proposals
+    recurringFrom.value = from
+    navigateTo('/record?mode=recurring')
+    return null
+  }
 
   const activeCount = computed(() => rules.value.filter(r => r.is_active).length)
   const categoryNames = () => [...new Set([...CATEGORY_NAMES, ...categories.value.map(c => c.name)])]
@@ -112,8 +132,9 @@ export function useRecurringExpenses() {
       .single()
     if (error) return { ok: false, message: SAVE_FAILED }
     rules.value = [...rules.value, data].sort((a, b) => a.day_of_month - b.day_of_month)
-    await runDue(true)
-    return { ok: true }
+    // 扣款日就是今天 → 立即入帳一筆
+    const charged = await runDue(true)
+    return { ok: true, charged }
   }
 
   const update = async (id: string, input: Partial<RecurringDraft>): Promise<RecurringMutationResult> => {
@@ -157,5 +178,5 @@ export function useRecurringExpenses() {
     return { ok: true }
   }
 
-  return { rules, activeCount, categoryNames, load, runDue, create, update, setActive, remove }
+  return { rules, activeCount, categoryNames, load, runDue, create, update, setActive, remove, pendingRecurring, recurringFrom, recurringToast, handleRecurringOutcome }
 }

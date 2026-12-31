@@ -197,6 +197,36 @@ test('多筆各自換算日期；沒有時間詞一律今天', async () => {
   assert.equal(plain.expenses[0].date, today)
 })
 
+test('固定支出「每月 5 號 Netflix 390」→ 去掉週期後解析，回傳提案（扣款日 5 號）', async () => {
+  const r = await parse('每月 5 號 Netflix 390', [{ name: 'Netflix', amount_expr: '390', category: '休閒' }])
+  assert.deepEqual(r.recurring, { status: 'proposal', day_of_month: 5, day_missing: false })
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount, e.category]), [['Netflix', 390, '休閒']])
+  assert.equal(mockOpenAI.requests[0].messages[1].content, '輸入：「Netflix 390」', 'AI 只看到去掉週期與扣款日的句子')
+})
+
+test('固定支出「每月worldgym 1299」→ 提案標記缺扣款日；AI 不可用時同樣認得', async () => {
+  const r = await parse('每月worldgym 1299', [{ name: 'worldgym', amount_expr: '1299', category: '休閒' }])
+  assert.deepEqual(r.recurring, { status: 'proposal', day_of_month: null, day_missing: true })
+  assert.deepEqual(r.expenses.map(e => [e.item, e.amount]), [['worldgym', 1299]])
+  const degraded = await parse('每個月 1 號房租 15000', null)
+  assert.equal(degraded.degraded, true)
+  assert.deepEqual(degraded.recurring, { status: 'proposal', day_of_month: 1, day_missing: false })
+  assert.deepEqual(degraded.expenses.map(e => [e.item, e.amount, e.category]), [['房租', 15000, '居住']])
+})
+
+test('「每年 12 月 google drive 3600」→ 直接攔截，不呼叫 AI、不產生消費', async () => {
+  const r = await parse('每年 12 月 google drive 3600', [])
+  assert.equal(r.recurring.status, 'rejected')
+  assert.ok(r.recurring.message.includes('只支援「每月」'))
+  assert.deepEqual(r.expenses, [])
+  assert.equal(mockOpenAI.requests.length, 0)
+})
+
+test('一般記帳不帶 recurring', async () => {
+  const r = await parse('午餐100元', [{ name: '午餐', amount_expr: '100', category: '餐飲' }])
+  assert.equal('recurring' in r, false)
+})
+
 let fail = 0
 for (const t of tests) {
   try { await t.fn(); console.log(`✅ ${t.name}`) }

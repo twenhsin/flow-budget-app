@@ -10,6 +10,7 @@ import { extractCustomData, fillOptionsFromName, getCustomFields, normalizeMemor
 import { guessCategoryByKeyword, resolveEntries, segmentEntries, type AiEntry } from '../utils/entryMath'
 import { getTwCalendar } from '../utils/queryDates'
 import { entryDateOffsets, shiftDate, stripDateWords } from '../../constants/entryDate'
+import { detectRecurringIntent, RECURRING_UNSUPPORTED_MESSAGE } from '../../constants/recurring'
 
 /**
  * 記帳解析（規格：Skills/product/ai-prompt-builder.md 第三節 A）
@@ -18,6 +19,9 @@ import { entryDateOffsets, shiftDate, stripDateWords } from '../../constants/ent
  * 日期由程式依時間詞換算（今天／昨天／前天／大前天，含「昨日咖啡100」這種無空格寫法），時間詞從品項剝離。
  * 回傳 { expenses: [...] }，另保留第一筆的 name/amount/category 供舊版前端（PWA 快取）相容。
  * GPT 失敗（額度用完、逾時、回應壞掉）時不報錯，改用確定性切分＋修正記憶＋關鍵字分類，回傳 degraded: true。
+ * 固定支出語句（constants/recurring.ts detectRecurringIntent）：
+ * - 「每月 5 號 Netflix 390」→ 去掉週期與扣款日後照常解析，另回傳 recurring: { status: 'proposal', day_of_month, day_missing }
+ * - 「每年／每週…」→ 不呼叫 AI，回傳 recurring: { status: 'rejected', message }（不扣額度）
  */
 export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig()
@@ -31,7 +35,11 @@ export default defineEventHandler(async (event) => {
   if (!rawText?.trim()) {
     throw createError({ statusCode: 400, message: '缺少輸入文字' })
   }
-  const text = String(rawText).slice(0, 200)
+  const input = String(rawText).slice(0, 200)
+  const intent = detectRecurringIntent(input)
+  if (intent.kind === 'unsupported') return { expenses: [], recurring: { status: 'rejected', message: RECURRING_UNSUPPORTED_MESSAGE } }
+  // 固定支出：解析去掉「每月」「5 號」後的句子（品項、金額、類別、自訂欄位與一般記帳同一套）
+  const text = intent.kind === 'monthly' && intent.rest ? intent.rest : input
 
   // 訪客由前端帶入 localStorage 近期紀錄（最多 20 筆）作為慣例參考；登入者一律以 DB 為準
   const guestRecent: ItemCategory[] = (Array.isArray(recentRecords) ? recentRecords : [])
@@ -99,7 +107,14 @@ export default defineEventHandler(async (event) => {
   }
 
   const first = expenses[0]
-  const result = { expenses, name: first.item, amount: first.amount, category: first.category, ...(degraded && { degraded: true }) }
+  const result = {
+    expenses,
+    name: first.item,
+    amount: first.amount,
+    category: first.category,
+    ...(degraded && { degraded: true }),
+    ...(intent.kind === 'monthly' && { recurring: { status: 'proposal', day_of_month: intent.day, day_missing: intent.day === null } }),
+  }
   console.log('[parse-entry] 回傳前端:', JSON.stringify(expenses))
   return result
 })

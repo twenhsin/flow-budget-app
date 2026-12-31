@@ -72,15 +72,23 @@
     <div v-if="quotaRemaining !== null" class="quota-remaining-hint">還剩 {{ quotaRemaining }} 次使用額度</div>
     <div class="input-bar-wrap">
       <div class="input-bar">
-        <input
-          ref="textInput"
-          type="text"
-          class="bar-input"
-          placeholder="輸入你的消費"
-          maxlength="200"
-          enterkeyhint="done"
-          @keydown.enter="handleTextEnter"
-        >
+        <!-- 輪播提示同首頁紀錄 Tab（useHintRotation）；有字或組字中就隱藏 -->
+        <div class="bar-field">
+          <input
+            ref="textInput"
+            v-model="barValue"
+            type="text"
+            class="bar-input"
+            :aria-label="hintText"
+            maxlength="200"
+            enterkeyhint="done"
+            v-on="inputEvents"
+            @keydown.enter="handleTextEnter"
+          >
+          <Transition name="hint-fade" mode="out-in">
+            <span v-if="showHint" :key="hintText" class="bar-hint" aria-hidden="true">{{ hintText }}</span>
+          </Transition>
+        </div>
         <button class="bar-add-btn" @click="handleAddClick">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
             <line x1="12" y1="5" x2="12" y2="19" />
@@ -139,6 +147,7 @@
 import { Repeat, SlidersHorizontal } from 'lucide-vue-next'
 import type { BudgetRecord } from '~/types'
 import { recordSubtitle } from '~/constants/customFields'
+import { buildInputHints } from '~/constants/inputHints'
 import { dateToCreatedAt, formatEntryDate, localDateKey } from '~/constants/entryDate'
 import { isComposingEnter } from '~/utils/keyboard'
 import { updateGuestExpense, deleteGuestExpense } from '~/composables/useGuestExpenses'
@@ -147,7 +156,7 @@ definePageMeta({ layout: 'default' })
 
 const supabase = useSupabaseClient()
 const user = useSupabaseUser()
-const { parseTextEntry, parseTextEntryAI, parseDegraded } = useRecords()
+const { parseTextEntry, parseInput, parseDegraded } = useRecords()
 const { checkQuota, incrementQuota } = useQuota()
 const quotaModalReason = ref<'quota' | 'expired' | null>(null)
 const quotaRemaining = ref<number | null>(null)
@@ -266,7 +275,7 @@ const { customFields, load: loadCustomFields } = useCustomFields()
 const fieldsModalVisible = ref(false)
 
 // 固定支出：進入紀錄頁時檢查自動入帳，有新紀錄就重新載入並提示
-const { activeCount: recurringActiveCount, load: loadRecurring, runDue } = useRecurringExpenses()
+const { activeCount: recurringActiveCount, load: loadRecurring, runDue, handleRecurringOutcome, recurringToast } = useRecurringExpenses()
 const recurringModalVisible = ref(false)
 const checkRecurring = async () => {
   await loadRecurring()
@@ -281,6 +290,13 @@ const checkRecurring = async () => {
 onMounted(async () => {
   await Promise.all([loadCategories(), loadCustomFields()])
   checkRecurring()
+  // 從固定支出確認卡片回來
+  if (recurringToast.value) {
+    recordToastMsg.value = recurringToast.value
+    recurringToast.value = ''
+    showRecordToast.value = true
+    setTimeout(() => { showRecordToast.value = false }, 4000)
+  }
   await refreshRemaining()
 })
 
@@ -338,6 +354,10 @@ const deleteRecord = async () => {
 
 // Text input
 const textInput = ref<HTMLInputElement | null>(null)
+const barValue = ref('')
+// 輪播提示：與首頁紀錄 Tab 同一份清單（依現存自訂欄位組裝）
+const barHints = computed(() => buildInputHints('record', customFields.value))
+const { hintText, showHint, inputEvents } = useHintRotation(barHints, barValue)
 const parseError = ref('')
 
 // 一句話可解析成多筆，整批寫入
@@ -374,6 +394,28 @@ const handleParseError = (e: unknown) => {
   return false
 }
 
+/**
+ * 解析並直接存檔（紀錄頁不經確認頁）；固定支出語句改進確認卡片、不支援的週期只提示
+ * 回傳 true＝已離開本頁或只顯示提示，呼叫端不用再刷新額度
+ */
+const submitEntry = async (text: string): Promise<boolean> => {
+  const outcome = await parseInput(text)
+  if (outcome.kind !== 'records') {
+    const message = handleRecurringOutcome(outcome, '/records')
+    if (message) {
+      parseError.value = message
+      setTimeout(() => { parseError.value = '' }, 6000)
+      return true
+    }
+    if (!parseDegraded.value) await incrementQuota()
+    return true
+  }
+  const ids = await saveNewRecord(outcome.records)
+  if (!parseDegraded.value) await incrementQuota()
+  triggerSuccess(ids)
+  return false
+}
+
 const handleTextEnter = async (e: KeyboardEvent) => {
   if (isComposingEnter(e)) return
   const input = e.target as HTMLInputElement
@@ -384,12 +426,10 @@ const handleTextEnter = async (e: KeyboardEvent) => {
     quotaModalReason.value = quota.reason
     return
   }
-  input.value = ''
+  barValue.value = ''
   try {
-    const ids = await saveNewRecord(await parseTextEntryAI(val))
-    if (!parseDegraded.value) await incrementQuota()
+    if (await submitEntry(val)) return
     await refreshRemaining()
-    triggerSuccess(ids)
   }
   catch (err: unknown) {
     if (!handleParseError(err)) await saveNewRecord(parseTextEntry(val))
@@ -406,12 +446,10 @@ const handleAddClick = async () => {
     quotaModalReason.value = quota.reason
     return
   }
-  input.value = ''
+  barValue.value = ''
   try {
-    const ids = await saveNewRecord(await parseTextEntryAI(val))
-    if (!parseDegraded.value) await incrementQuota()
+    if (await submitEntry(val)) return
     await refreshRemaining()
-    triggerSuccess(ids)
   }
   catch (err: unknown) {
     if (!handleParseError(err)) await saveNewRecord(parseTextEntry(val))
@@ -427,10 +465,8 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
       return
     }
     try {
-      const ids = await saveNewRecord(await parseTextEntryAI(text))
-      if (!parseDegraded.value) await incrementQuota()
+      if (await submitEntry(text)) return
       await refreshRemaining()
-      triggerSuccess(ids)
     }
     catch { await saveNewRecord(parseTextEntry(text)) }
   },
@@ -747,9 +783,54 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   box-shadow: var(--shadow-sm);
 }
 
+.bar-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+
+.bar-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  pointer-events: none;
+  font-size: var(--size-body);
+  font-weight: 300;
+  line-height: 1.3;
+  color: var(--text-soft);
+}
+
+.hint-fade-enter-active,
+.hint-fade-leave-active {
+  transition: opacity var(--duration-slow) ease;
+}
+
+.hint-fade-enter-from,
+.hint-fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hint-fade-enter-active,
+  .hint-fade-leave-active {
+    transition: none;
+  }
+}
+
 .bar-input {
   flex: 1;
   min-width: 0;
+  width: 100%;
+  height: 100%;
   border: none;
   background: transparent;
   font-family: 'Noto Sans TC', sans-serif;
@@ -866,7 +947,10 @@ const { isListening, interimTranscript, toggleVoice } = useVoiceInput({
   padding: 8px 16px;
   border-radius: var(--radius-lg);
   width: max-content;
-  max-width: calc(100% - 48px);
+  /* fixed 定位以視窗為準：寬度上限同主容器（430px − 左右各 24px），長句自動換行 */
+  max-width: min(calc(100vw - 48px), 382px);
+  white-space: normal;
+  overflow-wrap: anywhere;
   text-align: center;
   line-height: 1.6;
   z-index: 100;
